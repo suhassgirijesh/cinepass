@@ -107,12 +107,12 @@ export default function MovieDetails({ selectedCity }) {
           </button>
 
           <div className="flex flex-col md:flex-row items-center md:items-end gap-8">
-            {/* Larger 4:3 frame keeps the full poster visible without cropping. */}
-            <div className="relative w-72 sm:w-80 md:w-[420px] aspect-[4/3] shrink-0 rounded-2xl overflow-hidden shadow-[0_20px_60px_rgba(0,0,0,0.95)] border-2 border-[#DC1C24]/50 bg-black">
+            {/* Keep the poster's original proportions and show the complete artwork. */}
+            <div className="relative w-72 sm:w-80 md:w-[420px] shrink-0 self-center overflow-hidden rounded-2xl border-2 border-[#DC1C24]/50 bg-black shadow-[0_20px_60px_rgba(0,0,0,0.95)]">
               <img
                 src={movie.poster}
                 alt={movie.title}
-                className="w-full h-full object-contain"
+                className="block h-auto w-full"
               />
               <button
                 type="button"

@@ -60,9 +60,9 @@ export default function Home({ selectedCity }) {
                   const center = relative === 0;
                   return (
                     <button key={`${featuredMovie.id}-${index}`} type="button" onClick={() => center ? navigate(`/movie/${featuredMovie.id}`) : setActivePoster(index)} aria-label={center ? `View ${featuredMovie.title} showtimes` : `Show poster ${index + 1}`} aria-current={center ? "true" : undefined}
-                      className="absolute left-1/2 top-1/2 w-[min(78vw,360px)] -translate-x-1/2 -translate-y-1/2 overflow-hidden border border-white/10 bg-zinc-950 transition-all duration-500 ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ff1736] sm:w-[420px] lg:w-[460px]"
+                      className="absolute left-1/2 top-1/2 w-fit max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-hidden border border-white/10 bg-zinc-950 transition-all duration-500 ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ff1736]"
                       style={{ transform: `translate(calc(-50% + ${relative * (window.innerWidth < 640 ? 110 : 205)}px), -50%) scale(${center ? 1 : Math.abs(relative) === 1 ? 0.78 : 0.62})`, opacity: center ? 1 : Math.abs(relative) === 1 ? 0.68 : 0.35, zIndex: 10 - Math.abs(relative) }}>
-                      <img src={poster} alt={`${featuredMovie.title} poster ${index + 1}`} className="aspect-[4/3] w-full object-contain" />
+                      <img src={poster} alt={`${featuredMovie.title} poster ${index + 1}`} className="h-auto max-h-[280px] w-auto max-w-[calc(100vw-2rem)] object-contain sm:max-h-[360px] lg:max-h-[420px]" />
                     </button>
                   );
                 })}
@@ -89,7 +89,7 @@ export default function Home({ selectedCity }) {
             {MOVIES.map((movie) => (
               <button key={movie.id} type="button" onClick={() => navigate(`/movie/${movie.id}`)} className="group min-w-0 text-left">
                 <div className="relative overflow-hidden border border-white/10 bg-zinc-950">
-                  {movie.poster ? <img src={movie.poster} alt={`${movie.title} film poster`} loading="lazy" className="aspect-[4/3] w-full object-contain transition duration-500 group-hover:scale-[1.03]" /> : <div className="flex aspect-[4/3] items-center justify-center px-3 text-center text-2xl font-bold text-zinc-300">{movie.title}</div>}
+                  {movie.poster ? <img src={movie.poster} alt={`${movie.title} film poster`} loading="lazy" className="h-auto w-full transition duration-500 group-hover:scale-[1.03]" /> : <div className="flex min-h-40 items-center justify-center px-3 text-center text-2xl font-bold text-zinc-300">{movie.title}</div>}
                   <span className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 bg-black/90 px-2.5 py-1.5 text-[10px] uppercase tracking-wider text-white opacity-0 transition group-hover:opacity-100"><Ticket className="h-3 w-3 text-[#ff233d]" /> Book</span>
                 </div>
                 <div className="flex items-start justify-between gap-2 border-b border-white/10 py-3">

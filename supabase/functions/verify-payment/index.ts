@@ -1,10 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const configuredAppOrigin = Deno.env.get("APP_ORIGIN")?.trim();
-const appOrigin = configuredAppOrigin && configuredAppOrigin !== "*"
-  ? configuredAppOrigin
-  : "https://cinepass-theta-three.vercel.app";
+const appOrigin = "https://cinepass-code.vercel.app";
 const corsHeaders = {
   "Access-Control-Allow-Origin": appOrigin,
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
