@@ -52,7 +52,7 @@ export default function Home({ selectedCity }) {
                 <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-zinc-400">Posters from the film</p>
                 <span className="text-xs tabular-nums text-zinc-500"><span className="text-[#ff233d]">{String(activePoster + 1).padStart(2, "0")}</span> / {String(posters.length).padStart(2, "0")}</span>
               </div>
-              <div className="relative flex h-[310px] items-center justify-center overflow-hidden sm:h-[410px] lg:h-[470px]">
+              <div className="relative flex h-[300px] items-center justify-center overflow-hidden sm:h-[390px] lg:h-[460px]">
                 {posters.map((poster, index) => {
                   const offset = (index - activePoster + posters.length) % posters.length;
                   const relative = offset > posters.length / 2 ? offset - posters.length : offset;
@@ -60,9 +60,9 @@ export default function Home({ selectedCity }) {
                   const center = relative === 0;
                   return (
                     <button key={`${featuredMovie.id}-${index}`} type="button" onClick={() => center ? navigate(`/movie/${featuredMovie.id}`) : setActivePoster(index)} aria-label={center ? `View ${featuredMovie.title} showtimes` : `Show poster ${index + 1}`} aria-current={center ? "true" : undefined}
-                      className="absolute left-1/2 top-1/2 w-[160px] -translate-x-1/2 -translate-y-1/2 overflow-hidden border border-white/10 bg-zinc-950 transition-all duration-500 ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ff1736] sm:w-[210px] lg:w-[240px]"
-                      style={{ transform: `translate(calc(-50% + ${relative * (window.innerWidth < 640 ? 104 : 142)}px), -50%) scale(${center ? 1 : Math.abs(relative) === 1 ? 0.78 : 0.62})`, opacity: center ? 1 : Math.abs(relative) === 1 ? 0.68 : 0.35, zIndex: 10 - Math.abs(relative) }}>
-                      <img src={poster} alt={`${featuredMovie.title} poster ${index + 1}`} className="aspect-[4/5] w-full object-cover" />
+                      className="absolute left-1/2 top-1/2 w-[min(78vw,360px)] -translate-x-1/2 -translate-y-1/2 overflow-hidden border border-white/10 bg-zinc-950 transition-all duration-500 ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ff1736] sm:w-[420px] lg:w-[460px]"
+                      style={{ transform: `translate(calc(-50% + ${relative * (window.innerWidth < 640 ? 110 : 205)}px), -50%) scale(${center ? 1 : Math.abs(relative) === 1 ? 0.78 : 0.62})`, opacity: center ? 1 : Math.abs(relative) === 1 ? 0.68 : 0.35, zIndex: 10 - Math.abs(relative) }}>
+                      <img src={poster} alt={`${featuredMovie.title} poster ${index + 1}`} className="aspect-[4/3] w-full object-contain" />
                     </button>
                   );
                 })}
@@ -85,11 +85,11 @@ export default function Home({ selectedCity }) {
           <span className="pb-1 text-xs text-zinc-500">{MOVIES.length} {MOVIES.length === 1 ? "film" : "films"}</span>
         </div>
         {MOVIES.length ? (
-          <div className="grid grid-cols-2 gap-x-5 gap-y-9 sm:grid-cols-3 sm:gap-x-7 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-x-5 gap-y-9 sm:grid-cols-3 sm:gap-x-7 lg:grid-cols-3 lg:gap-x-9">
             {MOVIES.map((movie) => (
               <button key={movie.id} type="button" onClick={() => navigate(`/movie/${movie.id}`)} className="group min-w-0 text-left">
                 <div className="relative overflow-hidden border border-white/10 bg-zinc-950">
-                  {movie.poster ? <img src={movie.poster} alt={`${movie.title} film poster`} loading="lazy" className="aspect-[4/5] w-full object-cover transition duration-500 group-hover:scale-[1.03]" /> : <div className="flex aspect-[4/5] items-center justify-center px-3 text-center text-2xl font-bold text-zinc-300">{movie.title}</div>}
+                  {movie.poster ? <img src={movie.poster} alt={`${movie.title} film poster`} loading="lazy" className="aspect-[4/3] w-full object-contain transition duration-500 group-hover:scale-[1.03]" /> : <div className="flex aspect-[4/3] items-center justify-center px-3 text-center text-2xl font-bold text-zinc-300">{movie.title}</div>}
                   <span className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 bg-black/90 px-2.5 py-1.5 text-[10px] uppercase tracking-wider text-white opacity-0 transition group-hover:opacity-100"><Ticket className="h-3 w-3 text-[#ff233d]" /> Book</span>
                 </div>
                 <div className="flex items-start justify-between gap-2 border-b border-white/10 py-3">

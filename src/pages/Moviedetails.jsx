@@ -107,12 +107,12 @@ export default function MovieDetails({ selectedCity }) {
           </button>
 
           <div className="flex flex-col md:flex-row items-center md:items-end gap-8">
-            {/* 4:5 Instagram Portrait Poster with Top-Right Quick Book Button */}
-            <div className="relative w-48 sm:w-56 md:w-60 aspect-[4/5] shrink-0 rounded-2xl overflow-hidden shadow-[0_20px_60px_rgba(0,0,0,0.95)] border-2 border-[#DC1C24]/50 bg-black">
+            {/* Larger 4:3 frame keeps the full poster visible without cropping. */}
+            <div className="relative w-72 sm:w-80 md:w-[420px] aspect-[4/3] shrink-0 rounded-2xl overflow-hidden shadow-[0_20px_60px_rgba(0,0,0,0.95)] border-2 border-[#DC1C24]/50 bg-black">
               <img
                 src={movie.poster}
                 alt={movie.title}
-                className="w-full h-full object-cover"
+                className="w-full h-full object-contain"
               />
               <button
                 type="button"
