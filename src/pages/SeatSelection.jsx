@@ -25,6 +25,7 @@ export default function SeatSelection({ user }) {
   const navigate = useNavigate();
   const [selectedSeats, setSelectedSeats] = useState([]);
   const [bookedSeats, setBookedSeats] = useState([]);
+  const [pricePaise, setPricePaise] = useState(Math.round(Number(state?.price || 150) * 100));
   const [customerName, setCustomerName] = useState(user?.user_metadata?.full_name || "");
   const [showPayment, setShowPayment] = useState(false);
 
@@ -34,19 +35,25 @@ export default function SeatSelection({ user }) {
   const date = state?.date;
   const dateLabel = SHOW_DATES.find((showDate) => showDate.id === date)?.fullDate || date;
 
-  const effectivePrice = theater?.price || 150;
+  const effectivePrice = pricePaise / 100;
 
   useEffect(() => {
     if (!movie || !theater || !date || !time) return;
 
     const fetchBookedSeats = async () => {
-      const { data, error } = await supabase
-        .rpc("get_show_booked_seats", {
+      const [{ data, error }, { data: pricing }] = await Promise.all([
+        supabase.rpc("get_show_booked_seats", {
           p_movie_title: movie.title,
           p_theater_name: theater.name,
           p_show_date: date,
           p_show_time: time,
-        });
+        }),
+        supabase.from("ticket_pricing").select("price_paise").eq("singleton", true).maybeSingle(),
+      ]);
+
+      if (pricing && Number.isSafeInteger(Number(pricing.price_paise))) {
+        setPricePaise(Number(pricing.price_paise));
+      }
 
       if (!error && data) {
         const occupied = data
@@ -90,7 +97,7 @@ export default function SeatSelection({ user }) {
     );
   };
 
-  const baseAmount = selectedSeats.length * effectivePrice;
+  const baseAmount = Number((selectedSeats.length * effectivePrice).toFixed(2));
   const availableCount = Math.max(0, 86 - bookedSeats.length);
 
   const handleOpenPayment = (e) => {
@@ -181,7 +188,7 @@ export default function SeatSelection({ user }) {
           </div>
           <div className="flex items-center gap-2">
             <span className="w-4 h-4 rounded bg-zinc-800 inline-block" />
-            Sold
+            Unavailable
           </div>
         </div>
 

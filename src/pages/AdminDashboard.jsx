@@ -8,13 +8,26 @@ import {
   Search,
   Download,
   Trash2,
+  Lock,
+  Unlock,
+  Save,
 } from "lucide-react";
 import { supabase } from "../supabaseClient";
+import { MOVIES, SHOW_DATES, THEATERS } from "../data/mockdata";
 
 export default function AdminDashboard({ user }) {
   const [allBookings, setAllBookings] = useState([]);
   const [searchTerm, setSearchTerm] = useState("");
   const [loadingData, setLoadingData] = useState(true);
+  const [ticketPrice, setTicketPrice] = useState("150");
+  const [savingPrice, setSavingPrice] = useState(false);
+  const [seatBlocks, setSeatBlocks] = useState([]);
+  const [blockMovie, setBlockMovie] = useState(MOVIES[0]?.title || "");
+  const [blockTheater, setBlockTheater] = useState(THEATERS[0]?.name || "");
+  const [blockDate, setBlockDate] = useState(SHOW_DATES[0]?.id || "");
+  const [blockTime, setBlockTime] = useState(THEATERS[0]?.timings?.[0] || "");
+  const [blockSeat, setBlockSeat] = useState("");
+  const [savingBlock, setSavingBlock] = useState(false);
 
   const isAdmin = user?.app_metadata?.role === "admin";
 
@@ -35,7 +48,17 @@ export default function AdminDashboard({ user }) {
       setLoadingData(false);
     };
 
+    const fetchAdminControls = async () => {
+      const [{ data: pricing }, { data: blocks }] = await Promise.all([
+        supabase.from("ticket_pricing").select("price_paise").eq("singleton", true).maybeSingle(),
+        supabase.from("seat_blocks").select("*").order("created_at", { ascending: false }),
+      ]);
+      if (pricing) setTicketPrice((Number(pricing.price_paise) / 100).toString());
+      if (blocks) setSeatBlocks(blocks);
+    };
+
     fetchAllBookings();
+    fetchAdminControls();
 
     const channel = supabase
       .channel("admin-live-bookings")
@@ -60,6 +83,65 @@ export default function AdminDashboard({ user }) {
       supabase.removeChannel(channel);
     };
   }, [isAdmin]);
+
+  const selectedBlockTheater = THEATERS.find((theater) => theater.name === blockTheater) || THEATERS[0];
+
+  const saveTicketPrice = async (event) => {
+    event.preventDefault();
+    const pricePaise = Math.round(Number(ticketPrice) * 100);
+    if (!Number.isSafeInteger(pricePaise) || pricePaise < 100 || pricePaise > 10000000) {
+      alert("Enter a ticket price between ₹1 and ₹100,000.");
+      return;
+    }
+    setSavingPrice(true);
+    const { error } = await supabase.from("ticket_pricing").update({
+      price_paise: pricePaise,
+      updated_at: new Date().toISOString(),
+      updated_by: user.id,
+    }).eq("singleton", true).select("price_paise").single();
+    setSavingPrice(false);
+    if (error) alert(`Could not save ticket price: ${error.message}`);
+    else setTicketPrice((pricePaise / 100).toString());
+  };
+
+  const addSeatBlock = async (event) => {
+    event.preventDefault();
+    const normalizedSeat = blockSeat.trim().toUpperCase();
+    if (!/^[A-H](?:[1-9]|1[0-2])$/.test(normalizedSeat)) {
+      alert("Enter a valid seat label, such as A1 or H10.");
+      return;
+    }
+    setSavingBlock(true);
+    const { error } = await supabase.from("seat_blocks").insert({
+      movie_title: blockMovie,
+      theater_name: blockTheater,
+      show_date: blockDate,
+      show_time: blockTime,
+      seat: normalizedSeat,
+      blocked_by: user.id,
+    });
+    setSavingBlock(false);
+    if (error) {
+      alert(error.message.includes("SEAT_UNAVAILABLE")
+        ? "That seat is already sold or held by a customer."
+        : `Could not block seat: ${error.message}`);
+      return;
+    }
+    setBlockSeat("");
+    const { data } = await supabase.from("seat_blocks").select("*").order("created_at", { ascending: false });
+    if (data) setSeatBlocks(data);
+  };
+
+  const removeSeatBlock = async (block) => {
+    const { error } = await supabase.from("seat_blocks").delete()
+      .eq("movie_title", block.movie_title)
+      .eq("theater_name", block.theater_name)
+      .eq("show_date", block.show_date)
+      .eq("show_time", block.show_time)
+      .eq("seat", block.seat);
+    if (error) alert(`Could not release seat ${block.seat}: ${error.message}`);
+    else setSeatBlocks((current) => current.filter((item) => item.seat !== block.seat || item.show_date !== block.show_date || item.show_time !== block.show_time || item.theater_name !== block.theater_name || item.movie_title !== block.movie_title));
+  };
 
   const handleDeleteBooking = async (rowId, seatLabel) => {
     if (!window.confirm(`Cancel and release seat ${seatLabel}?`)) return;
@@ -143,7 +225,7 @@ export default function AdminDashboard({ user }) {
       <div className="max-w-7xl mx-auto space-y-8">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[#ff5368]">
               ● Live Box Office Feed
             </span>
             <h1 className="text-2xl font-extrabold mt-0.5">
@@ -157,7 +239,7 @@ export default function AdminDashboard({ user }) {
               onClick={handleExportCSV}
               className="flex items-center gap-2 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-semibold px-4 py-2 rounded-lg transition cursor-pointer"
             >
-              <Download className="w-4 h-4 text-emerald-400" />
+              <Download className="w-4 h-4 text-[#ff5368]" />
               Export CSV
             </button>
             <button
@@ -184,19 +266,70 @@ export default function AdminDashboard({ user }) {
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5">
             <div className="flex items-center justify-between text-zinc-400 text-xs">
               <span>Gross Ticket Revenue</span>
-              <IndianRupee className="w-4 h-4 text-emerald-400" />
+              <IndianRupee className="w-4 h-4 text-[#ff5368]" />
             </div>
-            <p className="text-3xl font-black text-emerald-400 mt-2">₹{totalRevenue}</p>
+            <p className="text-3xl font-black text-[#ff5368] mt-2">₹{totalRevenue}</p>
           </div>
 
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5">
             <div className="flex items-center justify-between text-zinc-400 text-xs">
               <span>Total M-Ticket Orders</span>
-              <Users className="w-4 h-4 text-sky-400" />
+              <Users className="w-4 h-4 text-[#ff5368]" />
             </div>
             <p className="text-3xl font-black mt-2">{uniqueOrders}</p>
           </div>
         </div>
+
+        <section className="grid gap-5 lg:grid-cols-2">
+          <form onSubmit={saveTicketPrice} className="border border-zinc-800 bg-zinc-950 p-5">
+            <div className="mb-4 flex items-center gap-2">
+              <IndianRupee className="h-4 w-4 text-[#ff233d]" />
+              <div>
+                <h2 className="text-sm font-bold">Ticket price</h2>
+                <p className="mt-1 text-xs text-zinc-500">Applied to new bookings. Existing reservations keep their original price.</p>
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <label className="flex flex-1 items-center border border-zinc-700 bg-black px-3 text-sm text-zinc-400">
+                ₹<input type="number" min="1" max="100000" step="0.01" required value={ticketPrice} onChange={(event) => setTicketPrice(event.target.value)} className="w-full bg-transparent px-2 py-2 text-white outline-none" aria-label="Ticket price in rupees" />
+              </label>
+              <button type="submit" disabled={savingPrice} className="inline-flex items-center gap-2 bg-[#ff1736] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#d90024] disabled:opacity-60"><Save className="h-4 w-4" />{savingPrice ? "Saving…" : "Save price"}</button>
+            </div>
+          </form>
+
+          <form onSubmit={addSeatBlock} className="border border-zinc-800 bg-zinc-950 p-5">
+            <div className="mb-4 flex items-center gap-2">
+              <Lock className="h-4 w-4 text-[#ff233d]" />
+              <div><h2 className="text-sm font-bold">Block a seat</h2><p className="mt-1 text-xs text-zinc-500">Blocked seats are unavailable during checkout.</p></div>
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              <select value={blockMovie} onChange={(event) => setBlockMovie(event.target.value)} className="min-w-0 border border-zinc-700 bg-black px-2 py-2 text-xs text-white outline-none focus:border-[#ff1736]">
+                {MOVIES.map((movie) => <option key={movie.id} value={movie.title}>{movie.title}</option>)}
+              </select>
+              <select value={blockTheater} onChange={(event) => { const theater = THEATERS.find((item) => item.name === event.target.value); setBlockTheater(event.target.value); setBlockTime(theater?.timings?.[0] || ""); }} className="min-w-0 border border-zinc-700 bg-black px-2 py-2 text-xs text-white outline-none focus:border-[#ff1736]">
+                {THEATERS.map((theater) => <option key={theater.id} value={theater.name}>{theater.name}</option>)}
+              </select>
+              <select value={blockDate} onChange={(event) => setBlockDate(event.target.value)} className="min-w-0 border border-zinc-700 bg-black px-2 py-2 text-xs text-white outline-none focus:border-[#ff1736]">
+                {SHOW_DATES.map((date) => <option key={date.id} value={date.id}>{date.fullDate || date.label}</option>)}
+              </select>
+              <select value={blockTime} onChange={(event) => setBlockTime(event.target.value)} className="min-w-0 border border-zinc-700 bg-black px-2 py-2 text-xs text-white outline-none focus:border-[#ff1736]">
+                {(selectedBlockTheater?.timings || []).map((time) => <option key={time} value={time}>{time}</option>)}
+              </select>
+              <input value={blockSeat} onChange={(event) => setBlockSeat(event.target.value)} placeholder="Seat (e.g. A1)" maxLength={3} className="min-w-0 border border-zinc-700 bg-black px-2 py-2 text-xs uppercase text-white outline-none placeholder:normal-case focus:border-[#ff1736]" />
+              <button type="submit" disabled={savingBlock || !blockMovie || !blockTheater || !blockDate || !blockTime} className="inline-flex items-center justify-center gap-2 bg-[#ff1736] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#d90024] disabled:opacity-60"><Lock className="h-3.5 w-3.5" />{savingBlock ? "Blocking…" : "Block seat"}</button>
+            </div>
+          </form>
+        </section>
+
+        <section className="border border-zinc-800 bg-zinc-950">
+          <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-3"><div><h2 className="text-sm font-bold">Manually blocked seats</h2><p className="mt-1 text-xs text-zinc-500">{seatBlocks.length} active {seatBlocks.length === 1 ? "block" : "blocks"}</p></div></div>
+          {seatBlocks.length ? <div className="divide-y divide-zinc-800">
+            {seatBlocks.map((block) => <div key={`${block.movie_title}-${block.theater_name}-${block.show_date}-${block.show_time}-${block.seat}`} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
+              <div><span className="font-bold text-white">{block.seat}</span><span className="mx-2 text-zinc-600">·</span><span className="text-zinc-300">{block.movie_title}</span><span className="mx-2 text-zinc-600">·</span><span className="text-zinc-400">{block.theater_name}, {block.show_date} · {block.show_time}</span></div>
+              <button type="button" onClick={() => removeSeatBlock(block)} className="inline-flex items-center gap-1.5 text-zinc-400 transition hover:text-[#ff5368]" aria-label={`Unblock seat ${block.seat}`}><Unlock className="h-3.5 w-3.5" /> Release seat</button>
+            </div>)}
+          </div> : <p className="px-4 py-5 text-xs text-zinc-500">No seats are manually blocked.</p>}
+        </section>
 
         {/* Live Attendee Table */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
@@ -256,7 +389,7 @@ export default function AdminDashboard({ user }) {
                       <td className="px-4 py-3 font-mono text-zinc-400">
                         {b.payment_id || "—"}
                       </td>
-                      <td className="px-4 py-3 text-right font-bold text-emerald-400">
+                      <td className="px-4 py-3 text-right font-bold text-[#ff5368]">
                         ₹{b.price}
                       </td>
                       <td className="px-4 py-3 text-center">

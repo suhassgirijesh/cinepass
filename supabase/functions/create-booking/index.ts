@@ -36,10 +36,7 @@ Deno.serve(async (req: Request) => {
     if (!serviceRoleKey) return Response.json({ error: "Booking service is not configured." }, { status: 503, headers: corsHeaders });
     const admin = createClient(supabaseUrl, serviceRoleKey);
     const bookingId = crypto.randomUUID();
-    const pricePaise = Number(Deno.env.get("TICKET_PRICE_PAISE") || "15000");
-    if (!Number.isSafeInteger(pricePaise) || pricePaise < 100) return Response.json({ error: "Invalid ticket pricing configuration." }, { status: 500, headers: corsHeaders });
-    const amount = pricePaise * seats.length;
-    const { error: reserveError } = await admin.rpc("reserve_booking_seats", {
+    const { data: reservation, error: reserveError } = await admin.rpc("reserve_booking_seats_v2", {
       p_booking_id: bookingId,
       p_user_id: user.id,
       p_movie_title: movieTitle,
@@ -48,12 +45,17 @@ Deno.serve(async (req: Request) => {
       p_show_time: showTime,
       p_seats: seats,
       p_customer_name: customerName.trim(),
-      p_amount: amount,
-      p_price_per_seat: pricePaise,
     });
     if (reserveError) {
       const conflict = reserveError.message.includes("SEAT_UNAVAILABLE");
       return Response.json({ error: conflict ? "One or more selected seats are no longer available." : "Could not reserve seats." }, { status: conflict ? 409 : 500, headers: corsHeaders });
+    }
+    const reservationPrice = Array.isArray(reservation) ? reservation[0] : reservation;
+    const amount = Number(reservationPrice?.total_amount_paise);
+    if (!Number.isSafeInteger(amount) || amount < 100) {
+      await admin.rpc("release_booking_reservation", { p_booking_id: bookingId });
+      console.error("Reservation returned an invalid database price", reservation);
+      return Response.json({ error: "Ticket pricing is not configured correctly." }, { status: 500, headers: corsHeaders });
     }
 
     const appOrigin = Deno.env.get("APP_ORIGIN") || req.headers.get("origin") || "https://cinepass.vercel.app";

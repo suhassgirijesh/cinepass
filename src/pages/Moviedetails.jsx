@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
@@ -12,6 +12,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { MOVIES, SHOW_DATES, THEATERS } from "../data/mockdata";
+import { supabase } from "../supabaseClient";
 
 export default function MovieDetails({ selectedCity }) {
   const { id } = useParams();
@@ -23,6 +24,18 @@ export default function MovieDetails({ selectedCity }) {
   );
   const [isTeaserOpen, setIsTeaserOpen] = useState(false);
   const [activeMapTheater, setActiveMapTheater] = useState(null);
+  const [ticketPrice, setTicketPrice] = useState(THEATERS[0]?.price || 150);
+
+  useEffect(() => {
+    let active = true;
+    supabase.from("ticket_pricing").select("price_paise").eq("singleton", true).maybeSingle()
+      .then(({ data }) => {
+        if (active && data && Number.isSafeInteger(Number(data.price_paise))) {
+          setTicketPrice(Number(data.price_paise) / 100);
+        }
+      });
+    return () => { active = false; };
+  }, []);
 
   const cityTheaters = THEATERS.filter(
     (t) => !selectedCity || t.city.toLowerCase() === selectedCity.toLowerCase()
@@ -30,14 +43,13 @@ export default function MovieDetails({ selectedCity }) {
   const theatersToShow = cityTheaters.length > 0 ? cityTheaters : THEATERS;
 
   const handleSelectTime = (theater, showtime) => {
-    const selectedShow = theater?.shows?.find((s) => s.time === showtime);
     navigate(`/seats/${movie.id}`, {
       state: {
         movie,
         theater,
         time: showtime,
         date: selectedDate,
-        price: selectedShow?.price || theater?.price || 150,
+        price: ticketPrice,
       },
     });
   };
@@ -185,7 +197,7 @@ export default function MovieDetails({ selectedCity }) {
                 >
                   <Ticket className="w-4 h-4" />
                   <span>
-                    Book Tickets • ₹{theatersToShow[0]?.price || 150}
+                    Book Tickets • ₹{ticketPrice}
                   </span>
                 </a>
 
@@ -299,7 +311,7 @@ export default function MovieDetails({ selectedCity }) {
                   </button>
 
                   <p className="text-xs text-emerald-400 font-medium pt-0.5">
-                    ● M-Ticket Available • ₹{theater.price} per ticket
+                    ● M-Ticket Available • ₹{ticketPrice} per ticket
                   </p>
                 </div>
 
@@ -316,7 +328,7 @@ export default function MovieDetails({ selectedCity }) {
                         {time}
                       </span>
                       <span className="block text-[10px] uppercase tracking-wider text-zinc-400 group-hover:text-white/90 mt-0.5">
-                        2D • ₹{theater.price}
+                        2D • ₹{ticketPrice}
                       </span>
                     </button>
                   ))}
