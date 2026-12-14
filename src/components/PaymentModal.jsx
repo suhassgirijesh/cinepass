@@ -78,7 +78,7 @@ export default function PaymentModal({
         <button type="button" disabled={loading} onClick={startCheckout} className="w-full bg-[#DC1C24] hover:bg-[#EF232C] disabled:opacity-60 text-white font-bold py-3 rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-[#DC1C24]/25 transition cursor-pointer">
           {loading ? <><Loader2 className="w-4 h-4 animate-spin" /> Securing seats...</> : <><ShieldCheck className="w-4 h-4" /> Continue to secure payment</>}
         </button>
-        <p className="text-[11px] text-zinc-500 text-center mt-3">Seats are reserved briefly while you complete payment.</p>
+        <p className="text-[11px] text-zinc-500 text-center mt-3">Your seats are held for 25 minutes after checkout starts.</p>
       </div>
     </div>
   );

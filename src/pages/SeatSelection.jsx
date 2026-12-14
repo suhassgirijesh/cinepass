@@ -107,7 +107,7 @@ export default function SeatSelection({ user }) {
   };
 
   const handleCancelHold = async () => {
-    // Booking holds expire automatically after 15 minutes if checkout is closed.
+    // Booking holds expire automatically after 25 minutes if payment is not completed.
     setShowPayment(false);
   };
 

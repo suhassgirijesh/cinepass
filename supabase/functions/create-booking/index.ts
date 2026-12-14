@@ -67,7 +67,7 @@ Deno.serve(async (req: Request) => {
         amount,
         currency: "INR",
         accept_partial: false,
-        expire_by: Math.floor(Date.now() / 1000) + 900,
+        expire_by: Math.floor(Date.now() / 1000) + 1200,
         reference_id: bookingId,
         description: `CinePass ${movieTitle} (${seats.join(", ")})`,
         callback_url: `${appOrigin}/bookings?booking_id=${encodeURIComponent(bookingId)}`,
