@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Clapperboard, MapPin, Ticket, Shield, User, LogOut } from "lucide-react";
-import { supabase } from "../supabaseclient";
+import { supabase } from "../supabaseClient";
 import AuthModal from "./Authmodal";
 
 export default function Navbar({ selectedCity, user }) {
