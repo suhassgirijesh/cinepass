@@ -20,7 +20,7 @@ export default function Navbar({ selectedCity, user }) {
   return (
     <>
       <header className="sticky top-0 z-50 border-b border-white/10 bg-black/95 text-white backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-3.5 sm:px-8 lg:px-10">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-3 sm:gap-4 sm:px-8 sm:py-3.5 lg:px-10">
           {/* Brand Logo */}
           <Link to="/" className="group flex shrink-0 items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center border border-[#ff1736]/70 text-[#ff5368] transition group-hover:border-[#ff5368]">
@@ -66,7 +66,7 @@ export default function Navbar({ selectedCity, user }) {
           </nav>
 
           {/* Right Controls */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3">
             {/* Location Pill */}
             <div className="hidden items-center gap-1.5 border-l border-white/15 pl-4 text-xs text-zinc-400 sm:flex">
               <MapPin className="h-3.5 w-3.5 text-[#ff233d]" />
@@ -87,7 +87,7 @@ export default function Navbar({ selectedCity, user }) {
               <div className="flex items-center gap-2">
                 <span className="flex items-center gap-1.5 text-xs text-zinc-200">
                   <User className="h-3.5 w-3.5 text-[#ff233d]" />
-                  <span className="max-w-[90px] truncate">{displayName}</span>
+                  <span className="hidden max-w-[90px] truncate sm:inline">{displayName}</span>
                 </span>
                 <button
                   onClick={handleSignOut}

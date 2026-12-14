@@ -153,7 +153,7 @@ export default function MyBookings({ user }) {
   }
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-white py-10 px-4">
+    <div className="min-h-screen bg-zinc-950 text-white py-7 px-3 sm:px-4 sm:py-10">
       <div className="max-w-4xl mx-auto">
         {paymentBanner && (
           <div
@@ -170,7 +170,7 @@ export default function MyBookings({ user }) {
 
         <div className="flex items-center justify-between mb-8">
           <div>
-            <h1 className="text-2xl font-extrabold flex items-center gap-2.5">
+            <h1 className="text-xl sm:text-2xl font-extrabold flex items-center gap-2.5">
               <Ticket className="w-6 h-6 text-rose-500" />
               My M-Tickets
             </h1>
@@ -225,7 +225,7 @@ export default function MyBookings({ user }) {
                       <span className="text-[11px] text-zinc-500 block">
                         Booking ID
                       </span>
-                      <span className="text-sm font-mono font-bold text-zinc-200">
+                      <span className="max-w-full break-all text-xs sm:text-sm font-mono font-bold text-zinc-200">
                         {ticket.id}
                       </span>
                     </div>

@@ -30,7 +30,7 @@ export default function Home({ selectedCity }) {
           <div className="mx-auto grid max-w-7xl items-center gap-8 px-5 py-10 sm:px-8 sm:py-14 lg:grid-cols-[0.8fr_1.2fr] lg:gap-12 lg:px-10 lg:py-16">
             <div className="order-2 lg:order-1">
               <p className="mb-6 flex items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.24em] text-[#ff233d]"><span className="h-px w-8 bg-[#ff1736]" />Now showing · {selectedCity || theater?.city || "Bengaluru"}</p>
-              <h1 className="text-6xl font-black leading-[0.9] tracking-tight sm:text-7xl lg:text-8xl">{featuredMovie.title}</h1>
+              <h1 className="break-words text-5xl font-black leading-[0.9] tracking-tight sm:text-7xl lg:text-8xl">{featuredMovie.title}</h1>
               <p className="mt-5 text-sm tracking-wide text-zinc-300 sm:text-base">
                 {featuredMovie.language} <span className="mx-2 text-[#ff233d]">/</span>
                 {featuredMovie.certificate} <span className="mx-2 text-[#ff233d]">/</span>

@@ -258,7 +258,7 @@ export default function AdminDashboard({ user }) {
   );
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-white py-8 px-4">
+    <div className="min-h-screen bg-zinc-950 text-white py-6 px-3 sm:px-4 sm:py-8">
       <div className="max-w-7xl mx-auto space-y-8">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
@@ -358,7 +358,7 @@ export default function AdminDashboard({ user }) {
           </form>
         </section>
 
-        <section className="grid gap-5 border border-zinc-800 bg-zinc-950 p-5 lg:grid-cols-[minmax(0,1fr)_minmax(260px,360px)]">
+        <section className="grid min-w-0 gap-5 border border-zinc-800 bg-zinc-950 p-3 sm:p-5 lg:grid-cols-[minmax(0,1fr)_minmax(260px,360px)]">
           <div>
             <div className="mb-4 flex items-center gap-2">
               <QrCode className="h-4 w-4 text-[#ff233d]" />

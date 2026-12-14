@@ -136,7 +136,7 @@ export default function MovieDetails({ selectedCity }) {
                 <span>Exclusive Theatrical Screening</span>
               </div>
 
-              <h1 className="text-3xl sm:text-5xl font-extrabold tracking-wide text-white">
+              <h1 className="break-words text-3xl sm:text-5xl font-extrabold tracking-wide text-white">
                 {movie.title}
               </h1>
 

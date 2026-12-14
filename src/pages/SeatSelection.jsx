@@ -132,7 +132,9 @@ export default function SeatSelection({ user }) {
         disabled={isBooked}
         onClick={() => toggleSeat(seatId)}
         title={`Seat ${seatId}`}
-        className={`w-7 h-7 text-[11px] font-semibold rounded transition ${
+        aria-label={`Seat ${seatId}${isBooked ? ", unavailable" : isSelected ? ", selected" : ", available"}`}
+        aria-pressed={isSelected}
+        className={`h-8 w-8 text-[11px] font-semibold rounded transition touch-manipulation ${
           isBooked
             ? "bg-zinc-800 text-zinc-600 cursor-not-allowed"
             : isSelected
@@ -192,7 +194,7 @@ export default function SeatSelection({ user }) {
           </div>
         </div>
 
-        <div className="space-y-2.5 overflow-x-auto max-w-full pb-4">
+        <div className="w-full max-w-full space-y-2.5 overflow-x-auto pb-4">
           {SRV_SEAT_LAYOUT.map((rowConfig) => (
             <div key={rowConfig.row} className="flex items-center gap-2.5">
               <span className="w-5 text-xs font-bold text-zinc-500 text-right">
@@ -251,7 +253,7 @@ export default function SeatSelection({ user }) {
                 placeholder="Your Full Name"
                 value={customerName}
                 onChange={(e) => setCustomerName(e.target.value)}
-                className="bg-black border border-white/15 focus:border-[#DC1C24] rounded-lg px-3.5 py-2 text-sm text-white outline-none"
+                    className="w-full sm:w-auto bg-black border border-white/15 focus:border-[#DC1C24] rounded-lg px-3.5 py-3 text-base sm:text-sm text-white outline-none"
               />
             </div>
 
@@ -260,7 +262,7 @@ export default function SeatSelection({ user }) {
                 <p className="text-xs text-zinc-400">
                   Seats:{" "}
                   <span className="font-bold text-white">
-                    {selectedSeats.join(", ")}
+                    <span className="break-all">{selectedSeats.join(", ")}</span>
                   </span>
                 </p>
                 <p className="text-lg font-extrabold text-[#EF232C]">
@@ -269,7 +271,7 @@ export default function SeatSelection({ user }) {
               </div>
               <button
                 type="submit"
-                className="bg-[#DC1C24] hover:bg-[#EF232C] text-white font-bold px-7 py-2.5 rounded-lg shadow-lg shadow-[#DC1C24]/25 transition cursor-pointer"
+                className="min-h-11 bg-[#DC1C24] hover:bg-[#EF232C] text-white font-bold px-7 py-3 rounded-lg shadow-lg shadow-[#DC1C24]/25 transition cursor-pointer touch-manipulation"
               >
                 Proceed to Pay
               </button>

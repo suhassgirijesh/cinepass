@@ -53,7 +53,7 @@ export default function PaymentModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-zinc-950 border border-white/15 rounded-2xl max-w-md w-full p-6 text-white shadow-2xl">
+      <div className="max-h-[90dvh] overflow-y-auto bg-zinc-950 border border-white/15 rounded-2xl max-w-md w-full p-5 sm:p-6 text-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-white/10 pb-4">
           <div className="flex items-center gap-2">
             <Ticket className="w-5 h-5 text-[#DC1C24]" />
