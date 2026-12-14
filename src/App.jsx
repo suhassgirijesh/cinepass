@@ -30,6 +30,71 @@ export default function App() {
     return () => subscription.unsubscribe();
   }, []);
 
+  useEffect(() => {
+    if (!authReady || !user) return undefined;
+    let timer;
+    let retryTimer;
+    let checking = false;
+    let retryCount = 0;
+
+    const resolveReturnedCheckout = () => {
+      if (document.visibilityState !== "visible" || timer || retryTimer || checking) return;
+      const redirectBookingId = sessionStorage.getItem("cinepass_payment_redirect");
+      let pendingBookingId = null;
+      try {
+        pendingBookingId = JSON.parse(localStorage.getItem("cinepass_pending_booking") || "null")?.bookingId || null;
+      } catch {
+        localStorage.removeItem("cinepass_pending_booking");
+      }
+      if (!redirectBookingId || redirectBookingId !== pendingBookingId) return;
+
+      timer = window.setTimeout(async () => {
+        timer = null;
+        if (document.visibilityState !== "visible" || checking) return;
+        checking = true;
+        const { data, error } = await supabase.functions.invoke("cancel-payment", {
+          body: { bookingId: redirectBookingId },
+        });
+        checking = false;
+
+        if (error || !["released", "paid"].includes(data?.status)) {
+          retryCount += 1;
+          retryTimer = window.setTimeout(() => {
+            retryTimer = null;
+            resolveReturnedCheckout();
+          }, Math.min(30000, 5000 * retryCount));
+          return;
+        }
+
+        sessionStorage.removeItem("cinepass_payment_redirect");
+        if (data.status === "released") {
+          try {
+            if (JSON.parse(localStorage.getItem("cinepass_pending_booking") || "null")?.bookingId === redirectBookingId) {
+              localStorage.removeItem("cinepass_pending_booking");
+            }
+          } catch {
+            localStorage.removeItem("cinepass_pending_booking");
+          }
+          window.dispatchEvent(new CustomEvent("cinepass:checkout-released", { detail: { bookingId: redirectBookingId } }));
+        } else {
+          window.dispatchEvent(new CustomEvent("cinepass:checkout-paid", { detail: { bookingId: redirectBookingId } }));
+        }
+      }, 8000);
+    };
+
+    window.addEventListener("pageshow", resolveReturnedCheckout);
+    window.addEventListener("focus", resolveReturnedCheckout);
+    document.addEventListener("visibilitychange", resolveReturnedCheckout);
+    resolveReturnedCheckout();
+    return () => {
+      window.removeEventListener("pageshow", resolveReturnedCheckout);
+      window.removeEventListener("focus", resolveReturnedCheckout);
+      document.removeEventListener("visibilitychange", resolveReturnedCheckout);
+      if (timer) window.clearTimeout(timer);
+      if (retryTimer) window.clearTimeout(retryTimer);
+    };
+  }, [authReady, user]);
+
   return (
     <div className="min-h-screen bg-[#0B0B0D] text-white selection:bg-[#DC1C24] selection:text-white">
       <Navbar

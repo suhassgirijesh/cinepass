@@ -19,45 +19,19 @@ export default function MyBookings({ user }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [paymentBanner, setPaymentBanner] = useState(null);
   const [paymentBookingId, setPaymentBookingId] = useState(null);
-  const [paymentUrl, setPaymentUrl] = useState(null);
-  const [cancellingPayment, setCancellingPayment] = useState(false);
 
   const clearPendingPayment = (bookingId) => {
     const stored = JSON.parse(localStorage.getItem("cinepass_pending_booking") || "null");
     if (stored?.bookingId === bookingId) localStorage.removeItem("cinepass_pending_booking");
     setPaymentBookingId(null);
-    setPaymentUrl(null);
-  };
-
-  const cancelPendingPayment = async () => {
-    if (!paymentBookingId || cancellingPayment) return;
-    setCancellingPayment(true);
-    const { data, error } = await supabase.functions.invoke("cancel-payment", { body: { bookingId: paymentBookingId } });
-    setCancellingPayment(false);
-    if (error) {
-      setPaymentBanner({ type: "error", message: error.message || "Could not cancel checkout. Seats remain held for safety." });
-      return;
-    }
-    if (data?.status === "paid") {
-      setPaymentBanner({ type: "pending", message: "Razorpay reports this payment as paid. We’re confirming your ticket now." });
-      return;
-    }
-    clearPendingPayment(paymentBookingId);
-    setPaymentBanner({ type: "cancelled", message: "Checkout cancelled. Your held seats have been released." });
   };
 
   useEffect(() => {
     const callbackBookingId = searchParams.get("booking_id");
     const pendingRaw = localStorage.getItem("cinepass_pending_booking");
     let storedBookingId = null;
-    let storedPaymentUrl = null;
     try {
-      const pending = JSON.parse(pendingRaw || "null");
-      storedBookingId = pending?.bookingId || null;
-      const candidate = typeof pending?.paymentUrl === "string" ? new URL(pending.paymentUrl) : null;
-      if (candidate?.protocol === "https:" && (candidate.hostname === "rzp.io" || candidate.hostname === "razorpay.com" || candidate.hostname.endsWith(".razorpay.com"))) {
-        storedPaymentUrl = candidate.href;
-      }
+      storedBookingId = JSON.parse(pendingRaw || "null")?.bookingId || null;
     } catch {
       localStorage.removeItem("cinepass_pending_booking");
     }
@@ -65,10 +39,9 @@ export default function MyBookings({ user }) {
     if (bookingId) {
       queueMicrotask(() => {
         setPaymentBookingId(bookingId);
-        setPaymentUrl(storedPaymentUrl);
         setPaymentBanner({
           type: "pending",
-          message: "Payment isn’t confirmed yet. You can retry checkout or cancel it to release your seats. If you leave it, the hold expires automatically after 25 minutes.",
+          message: "Checking the payment. If it wasn’t completed, CinePass will cancel checkout and release the seats automatically.",
         });
       });
     }
@@ -179,6 +152,26 @@ export default function MyBookings({ user }) {
     };
   }, [user, paymentBookingId]);
 
+  useEffect(() => {
+    const handleReleased = (event) => {
+      const bookingId = event.detail?.bookingId;
+      if (!bookingId || bookingId !== paymentBookingId) return;
+      setPaymentBanner({ type: "cancelled", message: "Payment wasn’t completed. Checkout was cancelled and the seats were released." });
+      clearPendingPayment(bookingId);
+    };
+    const handlePaid = (event) => {
+      if (event.detail?.bookingId === paymentBookingId) {
+        setPaymentBanner({ type: "pending", message: "Razorpay reports payment completed. Your M-Ticket is being confirmed." });
+      }
+    };
+    window.addEventListener("cinepass:checkout-released", handleReleased);
+    window.addEventListener("cinepass:checkout-paid", handlePaid);
+    return () => {
+      window.removeEventListener("cinepass:checkout-released", handleReleased);
+      window.removeEventListener("cinepass:checkout-paid", handlePaid);
+    };
+  }, [paymentBookingId]);
+
   if (!user) {
     return (
       <div className="min-h-screen bg-zinc-950 text-white flex flex-col items-center justify-center px-4 text-center">
@@ -210,12 +203,6 @@ export default function MyBookings({ user }) {
           >
             <AlertCircle className="w-5 h-5 shrink-0 text-amber-400" />
             <span className="min-w-0 flex-1">{paymentBanner.message}</span>
-            {paymentBanner.type === "pending" && paymentBookingId && (
-              <div className="flex w-full flex-wrap gap-2 pt-1 sm:w-auto sm:pt-0">
-                {paymentUrl && <button type="button" onClick={() => window.location.assign(paymentUrl)} className="min-h-10 rounded-lg border border-amber-500/40 px-3 text-xs font-semibold text-amber-200 hover:bg-amber-500/10">Retry payment</button>}
-                <button type="button" onClick={cancelPendingPayment} disabled={cancellingPayment} className="min-h-10 rounded-lg bg-zinc-800 px-3 text-xs font-semibold text-white hover:bg-zinc-700 disabled:opacity-60">{cancellingPayment ? "Cancelling…" : "Cancel checkout & release seats"}</button>
-              </div>
-            )}
           </div>
         )}
 
