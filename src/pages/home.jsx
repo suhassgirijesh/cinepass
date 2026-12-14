@@ -52,20 +52,12 @@ export default function Home({ selectedCity }) {
                 <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-zinc-400">Posters from the film</p>
                 <span className="text-xs tabular-nums text-zinc-500"><span className="text-[#ff233d]">{String(activePoster + 1).padStart(2, "0")}</span> / {String(posters.length).padStart(2, "0")}</span>
               </div>
-              <div className="relative flex h-[300px] items-center justify-center overflow-hidden sm:h-[390px] lg:h-[460px]">
-                {posters.map((poster, index) => {
-                  const offset = (index - activePoster + posters.length) % posters.length;
-                  const relative = offset > posters.length / 2 ? offset - posters.length : offset;
-                  if (Math.abs(relative) > 2) return null;
-                  const center = relative === 0;
-                  return (
-                    <button key={`${featuredMovie.id}-${index}`} type="button" onClick={() => center ? navigate(`/movie/${featuredMovie.id}`) : setActivePoster(index)} aria-label={center ? `View ${featuredMovie.title} showtimes` : `Show poster ${index + 1}`} aria-current={center ? "true" : undefined}
-                      className="absolute left-1/2 top-1/2 w-fit max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-hidden border border-white/10 bg-zinc-950 transition-all duration-500 ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ff1736]"
-                      style={{ transform: `translate(calc(-50% + ${relative * (window.innerWidth < 640 ? 110 : 205)}px), -50%) scale(${center ? 1 : Math.abs(relative) === 1 ? 0.78 : 0.62})`, opacity: center ? 1 : Math.abs(relative) === 1 ? 0.68 : 0.35, zIndex: 10 - Math.abs(relative) }}>
-                      <img src={poster} alt={`${featuredMovie.title} poster ${index + 1}`} className="h-auto max-h-[280px] w-auto max-w-[calc(100vw-2rem)] object-contain sm:max-h-[360px] lg:max-h-[420px]" />
-                    </button>
-                  );
-                })}
+              <div className="relative flex h-[320px] items-center justify-center px-10 sm:h-[410px] lg:h-[470px]">
+                {posters[activePoster] && (
+                  <button type="button" onClick={() => navigate(`/movie/${featuredMovie.id}`)} aria-label={`View ${featuredMovie.title} showtimes`} className="flex h-full min-w-0 max-w-full items-center justify-center border border-white/10 bg-zinc-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ff1736]">
+                    <img src={posters[activePoster]} alt={`${featuredMovie.title} poster ${activePoster + 1}`} className="block h-auto max-h-[290px] w-auto max-w-full object-contain transition-opacity duration-300 sm:max-h-[380px] lg:max-h-[440px]" />
+                  </button>
+                )}
                 {posters.length > 1 && <>
                   <button type="button" onClick={() => movePoster(-1)} aria-label="Previous poster" className="absolute left-1 top-1/2 z-20 -translate-y-1/2 border border-white/20 bg-black/80 p-2.5 text-white transition hover:border-[#ff1736] hover:text-[#ff5368] sm:left-3"><ArrowLeft className="h-4 w-4" /></button>
                   <button type="button" onClick={() => movePoster(1)} aria-label="Next poster" className="absolute right-1 top-1/2 z-20 -translate-y-1/2 border border-white/20 bg-black/80 p-2.5 text-white transition hover:border-[#ff1736] hover:text-[#ff5368] sm:right-3"><ArrowRight className="h-4 w-4" /></button>
@@ -89,7 +81,7 @@ export default function Home({ selectedCity }) {
             {MOVIES.map((movie) => (
               <button key={movie.id} type="button" onClick={() => navigate(`/movie/${movie.id}`)} className="group min-w-0 text-left">
                 <div className="relative overflow-hidden border border-white/10 bg-zinc-950">
-                  {movie.poster ? <img src={movie.poster} alt={`${movie.title} film poster`} loading="lazy" className="h-auto w-full transition duration-500 group-hover:scale-[1.03]" /> : <div className="flex min-h-40 items-center justify-center px-3 text-center text-2xl font-bold text-zinc-300">{movie.title}</div>}
+                  {movie.poster ? <img src={movie.poster} alt={`${movie.title} film poster`} loading="lazy" className="block h-auto w-full" /> : <div className="flex min-h-40 items-center justify-center px-3 text-center text-2xl font-bold text-zinc-300">{movie.title}</div>}
                   <span className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 bg-black/90 px-2.5 py-1.5 text-[10px] uppercase tracking-wider text-white opacity-0 transition group-hover:opacity-100"><Ticket className="h-3 w-3 text-[#ff233d]" /> Book</span>
                 </div>
                 <div className="flex items-start justify-between gap-2 border-b border-white/10 py-3">
