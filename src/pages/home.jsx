@@ -10,7 +10,6 @@ export default function Home({ selectedCity }) {
     ? featuredMovie.gallery
     : featuredMovie?.poster ? [featuredMovie.poster] : [], [featuredMovie]);
   const [activePoster, setActivePoster] = useState(0);
-  const [previousPoster, setPreviousPoster] = useState(null);
   const activePosterRef = useRef(0);
   const theater = THEATERS.find(
     (item) => !selectedCity || item.city.toLowerCase() === selectedCity.toLowerCase()
@@ -20,7 +19,6 @@ export default function Home({ selectedCity }) {
   const selectPoster = useCallback((index) => {
     const current = activePosterRef.current;
     if (current === index || index < 0 || index >= posters.length) return;
-    setPreviousPoster(current);
     activePosterRef.current = index;
     setActivePoster(index);
   }, [posters.length]);
@@ -30,12 +28,6 @@ export default function Home({ selectedCity }) {
     const timer = window.setInterval(() => selectPoster((activePosterRef.current + 1) % posters.length), 4500);
     return () => window.clearInterval(timer);
   }, [posters.length, selectPoster]);
-
-  useEffect(() => {
-    if (previousPoster === null) return undefined;
-    const timer = window.setTimeout(() => setPreviousPoster(null), 520);
-    return () => window.clearTimeout(timer);
-  }, [previousPoster]);
 
   useEffect(() => {
     if (posters.length < 2) return;
@@ -74,19 +66,35 @@ export default function Home({ selectedCity }) {
                 <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-zinc-400">Posters from the film</p>
                 <span className="text-xs tabular-nums text-zinc-500"><span className="text-[#ff233d]">{String(activePoster + 1).padStart(2, "0")}</span> / {String(posters.length).padStart(2, "0")}</span>
               </div>
-              <div className="relative flex h-[320px] items-center justify-center px-10 sm:h-[410px] lg:h-[470px]">
-                {previousPoster !== null && posters[previousPoster] && (
-                  <div key={`outgoing-${previousPoster}`} aria-hidden="true" className="absolute inset-0 z-10 flex items-center justify-center poster-recede">
-                    <img src={posters[previousPoster]} alt="" className="block h-auto max-h-[290px] w-auto max-w-full border border-white/10 bg-zinc-950 object-contain sm:max-h-[380px] lg:max-h-[440px]" />
-                  </div>
-                )}
-                {posters[activePoster] && (
-                  <div className="absolute inset-0 z-20 flex items-center justify-center">
-                    <button type="button" onClick={() => navigate(`/movie/${featuredMovie.id}`)} aria-label={`View ${featuredMovie.title} showtimes`} className={`max-h-full max-w-full border border-white/10 bg-zinc-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ff1736] ${previousPoster !== null ? "poster-advance" : ""}`}>
-                      <img src={posters[activePoster]} alt={`${featuredMovie.title} poster ${activePoster + 1}`} fetchPriority={activePoster === 0 ? "high" : "auto"} decoding="async" className="block h-auto max-h-[290px] w-auto max-w-full object-contain sm:max-h-[380px] lg:max-h-[440px]" />
+              <div className="relative flex h-[320px] items-center justify-center overflow-hidden sm:h-[410px] lg:h-[470px]">
+                {posters.map((poster, index) => {
+                  const offset = (index - activePoster + posters.length) % posters.length;
+                  const relative = offset > posters.length / 2 ? offset - posters.length : offset;
+                  const distance = Math.abs(relative);
+                  if (distance > 2) return null;
+                  const isActive = distance === 0;
+                  const scale = isActive ? 1 : distance === 1 ? 0.82 : 0.68;
+                  const opacity = isActive ? 1 : distance === 1 ? 0.82 : 0.52;
+                  return (
+                    <button
+                      key={`${featuredMovie.id}-${index}`}
+                      type="button"
+                      onClick={() => isActive ? navigate(`/movie/${featuredMovie.id}`) : selectPoster(index)}
+                      aria-label={isActive ? `View ${featuredMovie.title} showtimes` : `Bring poster ${index + 1} forward`}
+                      aria-current={isActive ? "true" : undefined}
+                      className={`poster-card absolute left-1/2 top-1/2 flex w-fit -translate-x-1/2 -translate-y-1/2 items-center justify-center border border-white/15 bg-zinc-950 shadow-[0_18px_50px_rgba(0,0,0,0.65)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ff1736] ${distance === 2 ? "hidden sm:flex" : ""}`}
+                      style={{
+                        "--mobile-poster-offset": `${relative * 112}px`,
+                        "--desktop-poster-offset": `${relative * 172}px`,
+                        "--poster-scale": scale,
+                        opacity,
+                        zIndex: 10 - distance,
+                      }}
+                    >
+                      <img src={poster} alt={isActive ? `${featuredMovie.title} poster ${index + 1}` : ""} fetchPriority={isActive && activePoster === 0 ? "high" : "auto"} decoding="async" className="block h-auto max-h-[250px] w-auto max-w-[min(70vw,230px)] object-contain sm:max-h-[320px] sm:max-w-[260px] lg:max-h-[370px] lg:max-w-[300px]" />
                     </button>
-                  </div>
-                )}
+                  );
+                })}
                 {posters.length > 1 && <>
                   <button type="button" onClick={() => movePoster(-1)} aria-label="Previous poster" className="absolute left-1 top-1/2 z-20 -translate-y-1/2 border border-white/20 bg-black/80 p-2.5 text-white transition hover:border-[#ff1736] hover:text-[#ff5368] sm:left-3"><ArrowLeft className="h-4 w-4" /></button>
                   <button type="button" onClick={() => movePoster(1)} aria-label="Next poster" className="absolute right-1 top-1/2 z-20 -translate-y-1/2 border border-white/20 bg-black/80 p-2.5 text-white transition hover:border-[#ff1736] hover:text-[#ff5368] sm:right-3"><ArrowRight className="h-4 w-4" /></button>
