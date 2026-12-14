@@ -20,7 +20,11 @@ Deno.serve(async (req: Request) => {
     if (!secret || !(await verifySignature(rawBody, signature, secret))) return new Response("Invalid signature", { status: 401 });
 
     const event = JSON.parse(rawBody);
-    if (event.event !== "payment_link.paid") return Response.json({ ignored: true });
+    console.info("Razorpay webhook event received", event.event || "unknown");
+    if (event.event !== "payment_link.paid") {
+      console.info("Razorpay webhook event ignored", event.event || "unknown");
+      return Response.json({ ignored: true });
+    }
     const link = event.payload?.payment_link?.entity;
     const payment = event.payload?.payment?.entity;
     const order = link?.notes || {};

@@ -17,22 +17,33 @@ export default function MyBookings({ user }) {
   const [loading, setLoading] = useState(true);
   const [searchParams, setSearchParams] = useSearchParams();
   const [paymentBanner, setPaymentBanner] = useState(null);
+  const [paymentBookingId, setPaymentBookingId] = useState(null);
 
   useEffect(() => {
-    const bookingId = searchParams.get("booking_id");
+    const callbackBookingId = searchParams.get("booking_id");
     const pendingRaw = localStorage.getItem("cinepass_pending_booking");
-    if (bookingId || pendingRaw) {
+    let storedBookingId = null;
+    try {
+      storedBookingId = JSON.parse(pendingRaw || "null")?.bookingId || null;
+    } catch {
+      localStorage.removeItem("cinepass_pending_booking");
+    }
+    const bookingId = callbackBookingId || storedBookingId;
+    if (bookingId) {
+      setPaymentBookingId(bookingId);
       queueMicrotask(() => setPaymentBanner({
         type: "pending",
         message: "We’re verifying your payment. Your M-Ticket will appear here after confirmation.",
       }));
-      if (bookingId) setSearchParams({}, { replace: true });
-      localStorage.removeItem("cinepass_pending_booking");
     }
+    if (callbackBookingId) setSearchParams({}, { replace: true });
   }, [searchParams, setSearchParams]);
 
   useEffect(() => {
     let retryTimer;
+    let active = true;
+    let fetching = false;
+    const verificationAttempts = new Map();
 
     const fetchUserTickets = async (showLoader = false) => {
       if (!user) {
@@ -40,8 +51,32 @@ export default function MyBookings({ user }) {
         setLoading(false);
         return;
       }
+      if (fetching) return;
+      fetching = true;
 
       if (showLoader) setLoading(true);
+      const recentCutoff = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+      const { data: pendingBookings } = await supabase
+        .from("bookings")
+        .select("booking_id")
+        .eq("user_id", user.id)
+        .eq("status", "pending")
+        .gte("created_at", recentCutoff)
+        .order("created_at", { ascending: false })
+        .limit(5);
+
+      const pendingIds = [...new Set([
+        paymentBookingId,
+        ...(pendingBookings || []).map((booking) => booking.booking_id),
+      ].filter(Boolean))];
+      const toVerify = pendingIds.filter((id) => (verificationAttempts.get(id) || 0) < 8);
+      const verificationResults = await Promise.all(toVerify.map(async (bookingId) => {
+        verificationAttempts.set(bookingId, (verificationAttempts.get(bookingId) || 0) + 1);
+        const { data, error } = await supabase.functions.invoke("verify-payment", { body: { bookingId } });
+        return { bookingId, status: error ? null : data?.status, error };
+      }));
+
+      const confirmedByCheck = verificationResults.find((result) => result.status === "confirmed");
       const { data, error } = await supabase
         .from("bookings")
         .select("*")
@@ -49,7 +84,7 @@ export default function MyBookings({ user }) {
         .eq("status", "confirmed")
         .order("created_at", { ascending: false });
 
-      if (!error && data) {
+      if (active && !error && data) {
         const grouped = Object.values(
           data.reduce((acc, row) => {
             if (!acc[row.booking_id]) {
@@ -76,8 +111,18 @@ export default function MyBookings({ user }) {
           }, {})
         );
         setMyTickets(grouped);
+        const callbackConfirmed = paymentBookingId && data.some((row) => row.booking_id === paymentBookingId);
+        if (confirmedByCheck || callbackConfirmed) {
+          const confirmedId = confirmedByCheck?.bookingId || paymentBookingId;
+          setPaymentBanner({ type: "success", message: "Payment confirmed. Your M-Ticket is ready." });
+          if (JSON.parse(localStorage.getItem("cinepass_pending_booking") || "null")?.bookingId === confirmedId) {
+            localStorage.removeItem("cinepass_pending_booking");
+          }
+          if (paymentBookingId === confirmedId) setPaymentBookingId(null);
+        }
       }
-      setLoading(false);
+      if (active) setLoading(false);
+      fetching = false;
     };
 
     fetchUserTickets(true);
@@ -87,9 +132,10 @@ export default function MyBookings({ user }) {
     }, 5000);
 
     return () => {
-      if (retryTimer) clearTimeout(retryTimer);
+      active = false;
+      if (retryTimer) clearInterval(retryTimer);
     };
-  }, [user]);
+  }, [user, paymentBookingId]);
 
   if (!user) {
     return (
