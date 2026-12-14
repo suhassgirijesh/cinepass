@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { supabase } from "../supabaseClient";
 import { MOVIES } from "../data/mockdata";
+import { QRCodeSVG } from "qrcode.react";
 
 export default function MyBookings({ user }) {
   const [myTickets, setMyTickets] = useState([]);
@@ -105,7 +106,7 @@ export default function MyBookings({ user }) {
                 paymentId: row.payment_id,
               };
             }
-            acc[row.booking_id].seats.push(row.seat);
+            acc[row.booking_id].seats.push({ label: row.seat, token: row.ticket_token, scannedAt: row.scanned_at });
             acc[row.booking_id].totalAmount += Number(row.price || 0);
             return acc;
           }, {})
@@ -252,9 +253,21 @@ export default function MyBookings({ user }) {
                         Seats ({ticket.seats.length})
                       </span>
                       <p className="font-bold text-rose-400 mt-0.5">
-                        {ticket.seats.sort().join(", ")}
+                        {ticket.seats.map((seat) => seat.label).sort().join(", ")}
                       </p>
                     </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-3">
+                    {ticket.seats.map((seat) => (
+                      <div key={seat.label} className="flex items-center gap-3 rounded-xl border border-zinc-800 bg-white p-2.5 text-zinc-950">
+                        {seat.token ? <QRCodeSVG value={seat.token} size={88} level="M" includeMargin /> : <QrCode className="m-5 h-8 w-8" />}
+                        <div className="pr-2">
+                          <p className="text-[10px] font-bold uppercase tracking-wide">Seat {seat.label}</p>
+                          <p className="mt-1 text-[10px] text-zinc-600">{seat.scannedAt ? "Scanned" : "Show this QR at entry"}</p>
+                        </div>
+                      </div>
+                    ))}
                   </div>
 
                   <div className="flex items-center justify-between text-xs text-zinc-400 pt-1">

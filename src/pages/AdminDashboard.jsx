@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import {
   ShieldCheck,
   Ticket,
@@ -11,9 +11,13 @@ import {
   Lock,
   Unlock,
   Save,
+  QrCode,
+  CheckCircle2,
+  XCircle,
 } from "lucide-react";
 import { supabase } from "../supabaseClient";
 import { MOVIES, SHOW_DATES, THEATERS } from "../data/mockdata";
+import TicketScanner from "../components/TicketScanner";
 
 export default function AdminDashboard({ user }) {
   const [allBookings, setAllBookings] = useState([]);
@@ -28,6 +32,10 @@ export default function AdminDashboard({ user }) {
   const [blockTime, setBlockTime] = useState(THEATERS[0]?.timings?.[0] || "");
   const [blockSeat, setBlockSeat] = useState("");
   const [savingBlock, setSavingBlock] = useState(false);
+  const [scanInput, setScanInput] = useState("");
+  const [scanResult, setScanResult] = useState(null);
+  const [scanning, setScanning] = useState(false);
+  const scanInFlight = useRef(false);
 
   const isAdmin = user?.app_metadata?.role === "admin";
 
@@ -85,6 +93,35 @@ export default function AdminDashboard({ user }) {
   }, [isAdmin]);
 
   const selectedBlockTheater = THEATERS.find((theater) => theater.name === blockTheater) || THEATERS[0];
+
+  const scanTicket = useCallback(async (rawCode = scanInput) => {
+    if (scanInFlight.current) return;
+    const raw = String(rawCode || "").trim();
+    let ticketToken = raw;
+    try {
+      if (raw.startsWith("http")) ticketToken = new URL(raw).pathname.split("/").filter(Boolean).at(-1);
+    } catch {
+      ticketToken = raw;
+    }
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(ticketToken)) {
+      setScanResult({ status: "invalid" });
+      return;
+    }
+    scanInFlight.current = true;
+    setScanning(true);
+    setScanResult(null);
+    const { data, error } = await supabase.functions.invoke("scan-ticket", { body: { ticketToken } });
+    if (error) setScanResult({ status: "error", message: error.message });
+    else setScanResult(data);
+    setScanInput("");
+    setScanning(false);
+    scanInFlight.current = false;
+  }, [scanInput]);
+
+  const handleScanDecode = useCallback((decodedText) => {
+    setScanInput(decodedText);
+    void scanTicket(decodedText);
+  }, [scanTicket]);
 
   const saveTicketPrice = async (event) => {
     event.preventDefault();
@@ -319,6 +356,30 @@ export default function AdminDashboard({ user }) {
               <button type="submit" disabled={savingBlock || !blockMovie || !blockTheater || !blockDate || !blockTime} className="inline-flex items-center justify-center gap-2 bg-[#ff1736] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#d90024] disabled:opacity-60"><Lock className="h-3.5 w-3.5" />{savingBlock ? "Blocking…" : "Block seat"}</button>
             </div>
           </form>
+        </section>
+
+        <section className="grid gap-5 border border-zinc-800 bg-zinc-950 p-5 lg:grid-cols-[minmax(0,1fr)_minmax(260px,360px)]">
+          <div>
+            <div className="mb-4 flex items-center gap-2">
+              <QrCode className="h-4 w-4 text-[#ff233d]" />
+              <div>
+                <h2 className="text-sm font-bold">Scan M-Ticket</h2>
+                <p className="mt-1 text-xs text-zinc-500">A valid ticket is marked scanned immediately. A second scan is rejected.</p>
+              </div>
+            </div>
+            <TicketScanner onDecode={handleScanDecode} />
+            <form onSubmit={(event) => { event.preventDefault(); void scanTicket(); }} className="mt-4 flex max-w-sm gap-2">
+              <input value={scanInput} onChange={(event) => setScanInput(event.target.value)} placeholder="Or enter ticket QR code" className="min-w-0 flex-1 border border-zinc-700 bg-black px-3 py-2 text-xs text-white outline-none focus:border-[#ff1736]" />
+              <button type="submit" disabled={scanning || !scanInput} className="bg-[#ff1736] px-4 py-2 text-xs font-bold text-white disabled:opacity-60">{scanning ? "Checking…" : "Check in"}</button>
+            </form>
+          </div>
+          <div aria-live="polite" className="flex min-h-40 items-center justify-center border border-zinc-800 bg-black p-5 text-center">
+            {!scanResult ? <p className="text-xs text-zinc-500">Scan a ticket QR to check entry status.</p> : scanResult.status === "valid" ? (
+              <div className="text-emerald-300"><CheckCircle2 className="mx-auto mb-2 h-8 w-8" /><p className="text-sm font-extrabold">Valid · checked in</p><p className="mt-2 text-xs">{scanResult.movie_title} · Seat {scanResult.seat}</p><p className="text-xs text-zinc-400">{scanResult.theater_name} · {scanResult.show_date} · {scanResult.show_time}</p></div>
+            ) : (
+              <div className="text-rose-300"><XCircle className="mx-auto mb-2 h-8 w-8" /><p className="text-sm font-extrabold">{scanResult.status === "already_scanned" ? "Already scanned" : scanResult.status === "not_confirmed" ? "Payment not confirmed" : scanResult.status === "invalid" ? "Invalid ticket" : "Scan failed"}</p>{scanResult.message && <p className="mt-1 text-xs text-zinc-400">{scanResult.message}</p>}</div>
+            )}
+          </div>
         </section>
 
         <section className="border border-zinc-800 bg-zinc-950">

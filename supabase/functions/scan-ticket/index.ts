@@ -1,0 +1,56 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "https://cinepass-theta-three.vercel.app",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
+
+  try {
+    const authorization = req.headers.get("Authorization") || "";
+    const accessToken = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (!accessToken || !supabaseUrl || !anonKey || !serviceRoleKey) {
+      return json({ error: "Unauthorized" }, 401);
+    }
+
+    const authClient = createClient(supabaseUrl, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { data: { user }, error: authError } = await authClient.auth.getUser(accessToken);
+    if (authError || !user) return json({ error: "Unauthorized" }, 401);
+    if (user.app_metadata?.role !== "admin") return json({ error: "Admin access required" }, 403);
+
+    const { ticketToken } = await req.json();
+    if (typeof ticketToken !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(ticketToken)) {
+      return json({ error: "Invalid ticket code" }, 400);
+    }
+
+    const adminClient = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { data, error } = await adminClient.rpc("scan_cinepass_ticket", {
+      p_ticket_token: ticketToken,
+      p_scanned_by: user.id,
+    });
+    if (error) throw error;
+    return json(data);
+  } catch (error) {
+    console.error("Ticket scan failed", error);
+    return json({ error: "Ticket scan could not be completed" }, 500);
+  }
+});
