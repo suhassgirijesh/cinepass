@@ -81,7 +81,13 @@ Deno.serve(async (req: Request) => {
     const paymentLink = await response.json();
     if (!response.ok || !paymentLink.short_url) {
       await admin.rpc("release_booking_reservation", { p_booking_id: bookingId });
-      console.error("Razorpay payment link creation failed", paymentLink.error?.code || response.status);
+      console.error("Razorpay payment link creation failed", JSON.stringify({
+        httpStatus: response.status,
+        code: paymentLink.error?.code,
+        description: paymentLink.error?.description,
+        field: paymentLink.error?.field,
+        reason: paymentLink.error?.reason,
+      }));
       return Response.json({ error: "Could not create a payment link." }, { status: 502, headers: corsHeaders });
     }
 
