@@ -12,8 +12,16 @@ export default function PaymentModal({
   const [loading, setLoading] = useState(false);
   if (!isOpen || !bookingSummary) return null;
 
-  const { movieTitle, theaterName, date, time, seats, baseAmount, customerName } =
-    bookingSummary;
+  const {
+    movieTitle,
+    theaterName,
+    date,
+    dateLabel,
+    time,
+    seats,
+    baseAmount,
+    customerName,
+  } = bookingSummary;
 
   const startCheckout = async () => {
     if (!user) {
@@ -59,7 +67,7 @@ export default function PaymentModal({
         <div className="py-5 space-y-3 text-sm">
           <div className="flex justify-between"><span className="text-zinc-400">Movie</span><span className="font-semibold">{movieTitle}</span></div>
           <div className="flex justify-between"><span className="text-zinc-400">Venue</span><span className="font-semibold text-right">{theaterName}</span></div>
-          <div className="flex justify-between"><span className="text-zinc-400">Showtime</span><span className="font-semibold">{date} • {time}</span></div>
+          <div className="flex justify-between"><span className="text-zinc-400">Showtime</span><span className="font-semibold">{dateLabel || date} • {time}</span></div>
           <div className="flex justify-between"><span className="text-zinc-400">Seats ({seats.length})</span><span className="font-bold text-[#EF232C]">{seats.join(", ")}</span></div>
           <div className="flex justify-between"><span className="text-zinc-400">Attendee</span><span className="font-medium">{customerName}</span></div>
           <div className="border-t border-white/10 pt-3 mt-3 flex justify-between text-base font-extrabold">

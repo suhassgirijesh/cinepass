@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import { supabase } from "../supabaseClient";
 import PaymentModal from "../components/PaymentModal";
+import { SHOW_DATES } from "../data/mockdata";
 
 // Exact 86-seater layout for SRV Theatre, Malleshwaram (8 rows: A-H)
 // Front 3 rows (A-C): 12 seats each = 36 seats
@@ -31,6 +32,7 @@ export default function SeatSelection({ user }) {
   const theater = state?.theater;
   const time = state?.time;
   const date = state?.date;
+  const dateLabel = SHOW_DATES.find((showDate) => showDate.id === date)?.fullDate || date;
 
   const effectivePrice = theater?.price || 150;
 
@@ -152,7 +154,7 @@ export default function SeatSelection({ user }) {
             <div>
               <h1 className="font-bold text-white">{movie.title}</h1>
               <p className="text-xs text-zinc-400">
-                {theater.name} | {date} • {time}
+                {theater.name} | {dateLabel} • {time}
               </p>
             </div>
           </div>
@@ -277,6 +279,7 @@ export default function SeatSelection({ user }) {
           movieTitle: movie.title,
           theaterName: theater.name,
           date,
+          dateLabel,
           time,
           seats: [...selectedSeats].sort(),
           baseAmount,

@@ -19,7 +19,7 @@ export default function MovieDetails({ selectedCity }) {
 
   const movie = MOVIES.find((m) => m.id === id) || MOVIES[0];
   const [selectedDate, setSelectedDate] = useState(
-    SHOW_DATES[0]?.fullDate || movie?.releaseDate || "26 Dec 2026"
+    SHOW_DATES[0]?.id || movie?.releaseDate || "2026-12-26"
   );
   const [isTeaserOpen, setIsTeaserOpen] = useState(false);
   const [activeMapTheater, setActiveMapTheater] = useState(null);
@@ -237,12 +237,12 @@ export default function MovieDetails({ selectedCity }) {
             {/* Date Pills */}
             <div className="flex flex-wrap items-center gap-2">
               {SHOW_DATES.map((d) => {
-                const isActive = selectedDate === d.fullDate;
+                const isActive = selectedDate === d.id;
                 return (
                   <button
                     key={d.id}
                     type="button"
-                    onClick={() => setSelectedDate(d.fullDate)}
+                    onClick={() => setSelectedDate(d.id)}
                     className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold border transition cursor-pointer ${
                       isActive
                         ? "bg-[#DC1C24] border-[#DC1C24] text-white shadow-lg shadow-[#DC1C24]/30"
