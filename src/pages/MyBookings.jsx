@@ -20,17 +20,30 @@ export default function MyBookings({ user }) {
   const [paymentBanner, setPaymentBanner] = useState(null);
 
   useEffect(() => {
-    const status = searchParams.get("payu_status");
+    const paymentStatus =
+      searchParams.get("payment") || searchParams.get("payu_status");
     const newBookingId = searchParams.get("booking_id");
 
-    if (status === "success") {
+    if (paymentStatus === "success") {
+      const pendingRaw = localStorage.getItem("cinepass_pending_razorpay");
+      let fallbackRef = newBookingId;
+      if (pendingRaw) {
+        try {
+          const parsed = JSON.parse(pendingRaw);
+          if (!fallbackRef && parsed?.bookingRef) {
+            fallbackRef = parsed.bookingRef;
+          }
+        } catch (_) {}
+      }
+      localStorage.removeItem("cinepass_pending_razorpay");
       localStorage.removeItem("cinepass_pending_payu");
+
       setPaymentBanner({
         type: "success",
-        message: `Payment confirmed! Your M-Ticket (${newBookingId || "Confirmed"}) is ready below.`,
+        message: `Payment confirmed! Your M-Ticket (${fallbackRef || "Confirmed"}) is ready below.`,
       });
       setSearchParams({}, { replace: true });
-    } else if (status === "failed") {
+    } else if (paymentStatus === "failed") {
       setPaymentBanner({
         type: "failed",
         message: "Payment was not completed or failed. No seats were charged.",
@@ -40,6 +53,8 @@ export default function MyBookings({ user }) {
   }, [searchParams, setSearchParams]);
 
   useEffect(() => {
+    let retryTimer;
+
     const fetchUserTickets = async () => {
       if (!user) {
         setMyTickets([]);
@@ -70,8 +85,8 @@ export default function MyBookings({ user }) {
                 time: row.show_time,
                 seats: [],
                 totalAmount: 0,
-                customerName: row.customer_name,
-                customerPhone: row.customer_phone,
+                customerName: row.customer_name || user.email || "Guest",
+                customerPhone: row.customer_phone || "",
                 paymentId: row.payment_id,
               };
             }
@@ -86,6 +101,15 @@ export default function MyBookings({ user }) {
     };
 
     fetchUserTickets();
+
+    // Re-fetch once after 2.5s when returning from Razorpay so webhook rows appear immediately
+    if (paymentBanner?.type === "success") {
+      retryTimer = setTimeout(fetchUserTickets, 2500);
+    }
+
+    return () => {
+      if (retryTimer) clearTimeout(retryTimer);
+    };
   }, [user, paymentBanner]);
 
   if (!user) {
@@ -218,7 +242,7 @@ export default function MyBookings({ user }) {
                       <strong className="text-zinc-200">
                         {ticket.customerName}
                       </strong>{" "}
-                      ({ticket.customerPhone})
+                      {ticket.customerPhone ? `(${ticket.customerPhone})` : ""}
                     </span>
                     <span className="flex items-center gap-1.5 text-emerald-400 font-semibold">
                       <QrCode className="w-4 h-4" /> Paid ₹{ticket.totalAmount}

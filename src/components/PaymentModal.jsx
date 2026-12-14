@@ -77,7 +77,7 @@ export default function PaymentModal({
     );
 
     // 3. Pre-fill Razorpay Payment Page input fields via URL query params
-    const encodedMeta = `${bookingRef}|${user?.id || ""}|${movieTitle}|${theaterName}|${date}|${time}|${seats.join(",")}`;
+    const encodedMeta = `${bookingRef}|${user?.id || ""}|${movieTitle}|${theaterName}|${date}|${time}|${seats.join(",")}|${customerName || ""}|${customerPhone || ""}`;
 
     const params = new URLSearchParams({
       amount: String(Math.round(Number(grandTotal))),
