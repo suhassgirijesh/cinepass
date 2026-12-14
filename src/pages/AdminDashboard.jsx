@@ -32,6 +32,7 @@ export default function AdminDashboard({ user }) {
   const [blockTime, setBlockTime] = useState(THEATERS[0]?.timings?.[0] || "");
   const [blockSeat, setBlockSeat] = useState("");
   const [savingBlock, setSavingBlock] = useState(false);
+  const [releasingBlockKey, setReleasingBlockKey] = useState(null);
   const [scanInput, setScanInput] = useState("");
   const [scanResult, setScanResult] = useState(null);
   const [scanning, setScanning] = useState(false);
@@ -170,14 +171,28 @@ export default function AdminDashboard({ user }) {
   };
 
   const removeSeatBlock = async (block) => {
-    const { error } = await supabase.from("seat_blocks").delete()
+    const blockKey = `${block.movie_title}|${block.theater_name}|${block.show_date}|${block.show_time}|${block.seat}`;
+    setReleasingBlockKey(blockKey);
+    const { data, error } = await supabase.from("seat_blocks").delete()
       .eq("movie_title", block.movie_title)
       .eq("theater_name", block.theater_name)
       .eq("show_date", block.show_date)
       .eq("show_time", block.show_time)
-      .eq("seat", block.seat);
-    if (error) alert(`Could not release seat ${block.seat}: ${error.message}`);
-    else setSeatBlocks((current) => current.filter((item) => item.seat !== block.seat || item.show_date !== block.show_date || item.show_time !== block.show_time || item.theater_name !== block.theater_name || item.movie_title !== block.movie_title));
+      .eq("seat", block.seat)
+      .select("seat")
+      .maybeSingle();
+    setReleasingBlockKey(null);
+    if (error) {
+      alert(`Could not unblock seat ${block.seat}: ${error.message}`);
+      return;
+    }
+    if (!data) {
+      alert(`Seat ${block.seat} was not unblocked. Refresh the admin page and confirm your account still has admin access.`);
+      const { data: currentBlocks } = await supabase.from("seat_blocks").select("*").order("created_at", { ascending: false });
+      if (currentBlocks) setSeatBlocks(currentBlocks);
+      return;
+    }
+    setSeatBlocks((current) => current.filter((item) => `${item.movie_title}|${item.theater_name}|${item.show_date}|${item.show_time}|${item.seat}` !== blockKey));
   };
 
   const handleDeleteBooking = async (rowId, seatLabel) => {
@@ -385,10 +400,13 @@ export default function AdminDashboard({ user }) {
         <section className="border border-zinc-800 bg-zinc-950">
           <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-3"><div><h2 className="text-sm font-bold">Manually blocked seats</h2><p className="mt-1 text-xs text-zinc-500">{seatBlocks.length} active {seatBlocks.length === 1 ? "block" : "blocks"}</p></div></div>
           {seatBlocks.length ? <div className="divide-y divide-zinc-800">
-            {seatBlocks.map((block) => <div key={`${block.movie_title}-${block.theater_name}-${block.show_date}-${block.show_time}-${block.seat}`} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
+            {seatBlocks.map((block) => {
+              const blockKey = `${block.movie_title}|${block.theater_name}|${block.show_date}|${block.show_time}|${block.seat}`;
+              return <div key={blockKey} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
               <div><span className="font-bold text-white">{block.seat}</span><span className="mx-2 text-zinc-600">·</span><span className="text-zinc-300">{block.movie_title}</span><span className="mx-2 text-zinc-600">·</span><span className="text-zinc-400">{block.theater_name}, {block.show_date} · {block.show_time}</span></div>
-              <button type="button" onClick={() => removeSeatBlock(block)} className="inline-flex items-center gap-1.5 text-zinc-400 transition hover:text-[#ff5368]" aria-label={`Unblock seat ${block.seat}`}><Unlock className="h-3.5 w-3.5" /> Release seat</button>
-            </div>)}
+              <button type="button" onClick={() => removeSeatBlock(block)} disabled={releasingBlockKey === blockKey} className="inline-flex items-center gap-1.5 text-zinc-400 transition hover:text-[#ff5368] disabled:cursor-wait disabled:opacity-50" aria-label={`Unblock seat ${block.seat}`}><Unlock className="h-3.5 w-3.5" />{releasingBlockKey === blockKey ? "Unblocking…" : "Unblock seat"}</button>
+            </div>;
+            })}
           </div> : <p className="px-4 py-5 text-xs text-zinc-500">No seats are manually blocked.</p>}
         </section>
 
