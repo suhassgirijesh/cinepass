@@ -1,40 +1,40 @@
-import codePoster from "../assets/CODE 2000 3000.jpg";
-import codeBanner from "../assets/CODE banner.jpg";
-import code2Img from "../assets/code 2.jpg";
-import internationalPoster from "../assets/Untitled-2.jpg";
+import codePoster from "../assets/optimized/CODE 2000 3000.webp";
+import codeBanner from "../assets/optimized/CODE banner.webp";
+import code2Img from "../assets/optimized/code 2.webp";
+import internationalPoster from "../assets/optimized/Untitled-2.webp";
 
-// Sliding 4:5 Instagram Portrait Character & Promo Posters
-import arjunPoster from "../assets/sliding/Arjun english.png";
-import compounderPoster from "../assets/sliding/Compounder.jpeg";
-import dArjunPoster from "../assets/sliding/D arjun english.png";
-import drAdityaPoster from "../assets/sliding/Dr.aditya poster english.png";
-import meeraPoster from "../assets/sliding/Meera English.png";
-import raanaPoster from "../assets/sliding/RAANA Ps eng.png";
-import raviPoster from "../assets/sliding/ravi poster (2).png";
-import sarahCharPoster from "../assets/sliding/Sarah Character poster.png";
-import sarahStoryPoster from "../assets/sliding/sarah story.png";
-import shivaPoster from "../assets/sliding/shiva.jpeg";
-import sudhakarPoster from "../assets/sliding/Sudhakar English (1).png";
-import uaKannadaPoster from "../assets/sliding/UA KANNADA.png";
-import vikramPoster from "../assets/sliding/Vikram english (1).png";
-import yashwanthPoster from "../assets/sliding/yashwanth poster (1).png";
+// Character and promo poster gallery
+import arjunPoster from "../assets/optimized/sliding/Arjun english.webp";
+import compounderPoster from "../assets/optimized/sliding/Compounder.webp";
+import dArjunPoster from "../assets/optimized/sliding/D arjun english.webp";
+import drAdityaPoster from "../assets/optimized/sliding/Dr.aditya poster english.webp";
+import meeraPoster from "../assets/optimized/sliding/Meera English.webp";
+import raanaPoster from "../assets/optimized/sliding/RAANA Ps eng.webp";
+import raviPoster from "../assets/optimized/sliding/ravi poster (2).webp";
+import sarahCharPoster from "../assets/optimized/sliding/Sarah Character poster.webp";
+import sarahStoryPoster from "../assets/optimized/sliding/sarah story.webp";
+import shivaPoster from "../assets/optimized/sliding/shiva.webp";
+import sudhakarPoster from "../assets/optimized/sliding/Sudhakar English (1).webp";
+import uaKannadaPoster from "../assets/optimized/sliding/UA KANNADA.webp";
+import vikramPoster from "../assets/optimized/sliding/Vikram english (1).webp";
+import yashwanthPoster from "../assets/optimized/sliding/yashwanth poster (1).webp";
 
 // Local Cast & Crew Headshots from src/assets/Actors/
-import suhasImg from "../assets/Actors/Suhas.jpeg";
-import hruthikImg from "../assets/Actors/Hruthik.jpeg";
-import niranjanImg from "../assets/Actors/niranjan.jpeg";
-import yukthaaImg from "../assets/Actors/yukthaa.png";
-import manyaImg from "../assets/Actors/Manya.png";
-import manishImg from "../assets/Actors/manish.PNG";
-import raviImg from "../assets/Actors/ravi.jpeg";
-import gokulImg from "../assets/Actors/Gokul s .jpg.jpeg";
-import pawanImg from "../assets/Actors/pawan.jpeg";
-import nithinImg from "../assets/Actors/Nithin.jpeg";
-import sagarImg from "../assets/Actors/sagar.jpeg";
-import nikkeshImg from "../assets/Actors/nikkesh.jpeg";
-import benakeshImg from "../assets/Actors/benakesh.jpeg";
+import suhasImg from "../assets/optimized/Actors/Suhas.webp";
+import hruthikImg from "../assets/optimized/Actors/Hruthik.webp";
+import niranjanImg from "../assets/optimized/Actors/niranjan.webp";
+import yukthaaImg from "../assets/optimized/Actors/yukthaa.webp";
+import manyaImg from "../assets/optimized/Actors/Manya.webp";
+import manishImg from "../assets/optimized/Actors/manish.webp";
+import raviImg from "../assets/optimized/Actors/ravi.webp";
+import gokulImg from "../assets/optimized/Actors/Gokul s .jpg.webp";
+import pawanImg from "../assets/optimized/Actors/pawan.webp";
+import nithinImg from "../assets/optimized/Actors/Nithin.webp";
+import sagarImg from "../assets/optimized/Actors/sagar.webp";
+import nikkeshImg from "../assets/optimized/Actors/nikkesh.webp";
+import benakeshImg from "../assets/optimized/Actors/benakesh.webp";
 // Note: Rename "WhatsApp Image 2026-12-14 at 2.10....jpeg" to "prajwal.jpeg" in src/assets/Actors/ for a clean import
-import prajwalImg from "../assets/Actors/prajwal.jpeg";
+import prajwalImg from "../assets/optimized/Actors/prajwal.webp";
 
 export const CITIES = ["Bengaluru"];
 

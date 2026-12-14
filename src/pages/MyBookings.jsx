@@ -104,7 +104,7 @@ export default function MyBookings({ user }) {
               acc[row.booking_id] = {
                 id: row.booking_id,
                 movieTitle: row.movie_title,
-                poster: matchedMovie?.poster || "/posters/CODE 2000 3000.jpg",
+                poster: matchedMovie?.poster || MOVIES[0]?.poster,
                 theaterName: row.theater_name,
                 date: row.show_date,
                 time: row.show_time,
@@ -243,7 +243,9 @@ export default function MyBookings({ user }) {
                 <img
                   src={ticket.poster}
                   alt={ticket.movieTitle}
-                  className="w-full sm:w-36 h-48 sm:h-auto object-cover"
+                  loading="lazy"
+                  decoding="async"
+                  className="w-36 h-auto self-center object-contain sm:self-auto"
                 />
                 <div className="p-5 flex-1 flex flex-col justify-between gap-4">
                   <div className="flex flex-wrap items-start justify-between gap-2">

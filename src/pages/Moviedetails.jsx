@@ -356,6 +356,8 @@ export default function MovieDetails({ selectedCity }) {
                     <img
                       src={person.image}
                       alt={person.name}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover"
                     />
                   </div>
@@ -389,6 +391,8 @@ export default function MovieDetails({ selectedCity }) {
                     <img
                       src={member.image}
                       alt={member.name}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover"
                     />
                   </div>

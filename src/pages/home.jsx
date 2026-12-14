@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, ArrowRight, ArrowUpRight, CalendarDays, Clock3, MapPin, Ticket } from "lucide-react";
 import { MOVIES, SHOW_DATES, THEATERS } from "../data/mockdata";
@@ -6,22 +6,44 @@ import { MOVIES, SHOW_DATES, THEATERS } from "../data/mockdata";
 export default function Home({ selectedCity }) {
   const navigate = useNavigate();
   const featuredMovie = MOVIES[0];
-  const posters = featuredMovie?.gallery?.length
+  const posters = useMemo(() => featuredMovie?.gallery?.length
     ? featuredMovie.gallery
-    : featuredMovie?.poster ? [featuredMovie.poster] : [];
+    : featuredMovie?.poster ? [featuredMovie.poster] : [], [featuredMovie]);
   const [activePoster, setActivePoster] = useState(0);
+  const [previousPoster, setPreviousPoster] = useState(null);
+  const activePosterRef = useRef(0);
   const theater = THEATERS.find(
     (item) => !selectedCity || item.city.toLowerCase() === selectedCity.toLowerCase()
   ) || THEATERS[0];
   const showDate = SHOW_DATES[0];
 
-  useEffect(() => {
-    if (posters.length < 2) return undefined;
-    const timer = window.setInterval(() => setActivePoster((index) => (index + 1) % posters.length), 4500);
-    return () => window.clearInterval(timer);
+  const selectPoster = useCallback((index) => {
+    const current = activePosterRef.current;
+    if (current === index || index < 0 || index >= posters.length) return;
+    setPreviousPoster(current);
+    activePosterRef.current = index;
+    setActivePoster(index);
   }, [posters.length]);
 
-  const movePoster = (direction) => setActivePoster((index) => (index + direction + posters.length) % posters.length);
+  useEffect(() => {
+    if (posters.length < 2) return undefined;
+    const timer = window.setInterval(() => selectPoster((activePosterRef.current + 1) % posters.length), 4500);
+    return () => window.clearInterval(timer);
+  }, [posters.length, selectPoster]);
+
+  useEffect(() => {
+    if (previousPoster === null) return undefined;
+    const timer = window.setTimeout(() => setPreviousPoster(null), 520);
+    return () => window.clearTimeout(timer);
+  }, [previousPoster]);
+
+  useEffect(() => {
+    if (posters.length < 2) return;
+    const nextPoster = new Image();
+    nextPoster.src = posters[(activePoster + 1) % posters.length];
+  }, [activePoster, posters]);
+
+  const movePoster = (direction) => selectPoster((activePosterRef.current + direction + posters.length) % posters.length);
 
   return (
     <main className="min-h-screen bg-black text-white">
@@ -53,10 +75,17 @@ export default function Home({ selectedCity }) {
                 <span className="text-xs tabular-nums text-zinc-500"><span className="text-[#ff233d]">{String(activePoster + 1).padStart(2, "0")}</span> / {String(posters.length).padStart(2, "0")}</span>
               </div>
               <div className="relative flex h-[320px] items-center justify-center px-10 sm:h-[410px] lg:h-[470px]">
+                {previousPoster !== null && posters[previousPoster] && (
+                  <div key={`outgoing-${previousPoster}`} aria-hidden="true" className="absolute inset-0 z-10 flex items-center justify-center poster-recede">
+                    <img src={posters[previousPoster]} alt="" className="block h-auto max-h-[290px] w-auto max-w-full border border-white/10 bg-zinc-950 object-contain sm:max-h-[380px] lg:max-h-[440px]" />
+                  </div>
+                )}
                 {posters[activePoster] && (
-                  <button type="button" onClick={() => navigate(`/movie/${featuredMovie.id}`)} aria-label={`View ${featuredMovie.title} showtimes`} className="flex h-full min-w-0 max-w-full items-center justify-center border border-white/10 bg-zinc-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ff1736]">
-                    <img src={posters[activePoster]} alt={`${featuredMovie.title} poster ${activePoster + 1}`} className="block h-auto max-h-[290px] w-auto max-w-full object-contain transition-opacity duration-300 sm:max-h-[380px] lg:max-h-[440px]" />
-                  </button>
+                  <div className="absolute inset-0 z-20 flex items-center justify-center">
+                    <button type="button" onClick={() => navigate(`/movie/${featuredMovie.id}`)} aria-label={`View ${featuredMovie.title} showtimes`} className={`max-h-full max-w-full border border-white/10 bg-zinc-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ff1736] ${previousPoster !== null ? "poster-advance" : ""}`}>
+                      <img src={posters[activePoster]} alt={`${featuredMovie.title} poster ${activePoster + 1}`} fetchPriority={activePoster === 0 ? "high" : "auto"} decoding="async" className="block h-auto max-h-[290px] w-auto max-w-full object-contain sm:max-h-[380px] lg:max-h-[440px]" />
+                    </button>
+                  </div>
                 )}
                 {posters.length > 1 && <>
                   <button type="button" onClick={() => movePoster(-1)} aria-label="Previous poster" className="absolute left-1 top-1/2 z-20 -translate-y-1/2 border border-white/20 bg-black/80 p-2.5 text-white transition hover:border-[#ff1736] hover:text-[#ff5368] sm:left-3"><ArrowLeft className="h-4 w-4" /></button>
@@ -64,7 +93,7 @@ export default function Home({ selectedCity }) {
                 </>}
               </div>
               <div className="mt-2 flex justify-center gap-1.5" aria-label="Choose poster">
-                {posters.map((_, index) => <button key={index} type="button" onClick={() => setActivePoster(index)} aria-label={`Go to poster ${index + 1}`} aria-current={activePoster === index ? "true" : undefined} className={`h-1 transition-all ${activePoster === index ? "w-7 bg-[#ff1736]" : "w-2 bg-zinc-700 hover:bg-zinc-400"}`} />)}
+                {posters.map((_, index) => <button key={index} type="button" onClick={() => selectPoster(index)} aria-label={`Go to poster ${index + 1}`} aria-current={activePoster === index ? "true" : undefined} className={`h-1 transition-all ${activePoster === index ? "w-7 bg-[#ff1736]" : "w-2 bg-zinc-700 hover:bg-zinc-400"}`} />)}
               </div>
             </div>
           </div>
@@ -81,7 +110,7 @@ export default function Home({ selectedCity }) {
             {MOVIES.map((movie) => (
               <button key={movie.id} type="button" onClick={() => navigate(`/movie/${movie.id}`)} className="group min-w-0 text-left">
                 <div className="relative overflow-hidden border border-white/10 bg-zinc-950">
-                  {movie.poster ? <img src={movie.poster} alt={`${movie.title} film poster`} loading="lazy" className="block h-auto w-full" /> : <div className="flex min-h-40 items-center justify-center px-3 text-center text-2xl font-bold text-zinc-300">{movie.title}</div>}
+                  {movie.poster ? <img src={movie.poster} alt={`${movie.title} film poster`} loading="lazy" decoding="async" className="block h-auto w-full" /> : <div className="flex min-h-40 items-center justify-center px-3 text-center text-2xl font-bold text-zinc-300">{movie.title}</div>}
                   <span className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 bg-black/90 px-2.5 py-1.5 text-[10px] uppercase tracking-wider text-white opacity-0 transition group-hover:opacity-100"><Ticket className="h-3 w-3 text-[#ff233d]" /> Book</span>
                 </div>
                 <div className="flex items-start justify-between gap-2 border-b border-white/10 py-3">

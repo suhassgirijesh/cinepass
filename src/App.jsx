@@ -1,12 +1,13 @@
-import { useState, useEffect } from "react";
+import { lazy, Suspense, useState, useEffect } from "react";
 import { Routes, Route } from "react-router-dom";
 import { supabase } from "./supabaseClient";
 import Navbar from "./components/navbar";
-import Home from "./pages/home";
-import MovieDetails from "./pages/Moviedetails";
-import SeatSelection from "./pages/SeatSelection";
-import MyBookings from "./pages/MyBookings";
-import AdminDashboard from "./pages/AdminDashboard";
+
+const Home = lazy(() => import("./pages/home"));
+const MovieDetails = lazy(() => import("./pages/Moviedetails"));
+const SeatSelection = lazy(() => import("./pages/SeatSelection"));
+const MyBookings = lazy(() => import("./pages/MyBookings"));
+const AdminDashboard = lazy(() => import("./pages/AdminDashboard"));
 
 export default function App() {
   const [selectedCity, setSelectedCity] = useState("Bengaluru");
@@ -104,19 +105,21 @@ export default function App() {
         setSearchQuery={setSearchQuery}
         user={user}
       />
-      <Routes>
-        <Route
-          path="/"
-          element={<Home searchQuery={searchQuery} selectedCity={selectedCity} />}
-        />
-        <Route
-          path="/movie/:id"
-          element={<MovieDetails selectedCity={selectedCity} />}
-        />
-        <Route path="/seats/:id" element={<SeatSelection user={user} />} />
-        <Route path="/bookings" element={authReady ? <MyBookings user={user} /> : <div className="min-h-screen bg-black" />} />
-        <Route path="/admin" element={authReady ? <AdminDashboard user={user} /> : <div className="min-h-screen bg-black" />} />
-      </Routes>
+      <Suspense fallback={<main aria-busy="true" className="min-h-[70vh] bg-black" />}>
+        <Routes>
+          <Route
+            path="/"
+            element={<Home searchQuery={searchQuery} selectedCity={selectedCity} />}
+          />
+          <Route
+            path="/movie/:id"
+            element={<MovieDetails selectedCity={selectedCity} />}
+          />
+          <Route path="/seats/:id" element={<SeatSelection user={user} />} />
+          <Route path="/bookings" element={authReady ? <MyBookings user={user} /> : <div className="min-h-screen bg-black" />} />
+          <Route path="/admin" element={authReady ? <AdminDashboard user={user} /> : <div className="min-h-screen bg-black" />} />
+        </Routes>
+      </Suspense>
     </div>
   );
 }
