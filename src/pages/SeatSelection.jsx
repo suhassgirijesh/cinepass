@@ -233,9 +233,10 @@ export default function SeatSelection({ user }) {
           </div>
         </div>
 
-        <div className="w-full max-w-full space-y-2.5 overflow-x-auto pb-4">
+        <div className="w-full max-w-full overflow-x-auto pb-4">
+          <div className="min-w-max space-y-2.5">
           {SRV_SEAT_LAYOUT.map((rowConfig) => (
-            <div key={rowConfig.row} className="flex items-center gap-2.5">
+            <div key={rowConfig.row} className="mx-auto flex w-max items-center gap-2.5">
               <span className="w-5 text-xs font-bold text-zinc-500 text-right">
                 {rowConfig.row}
               </span>
@@ -268,9 +269,10 @@ export default function SeatSelection({ user }) {
               </span>
             </div>
           ))}
+          </div>
         </div>
 
-        <div className="mt-10 w-72 sm:w-96 text-center">
+        <div className="mt-10 w-[min(90vw,32rem)] text-center">
           <div className="h-2 bg-gradient-to-r from-transparent via-[#DC1C24] to-transparent rounded-full shadow-lg shadow-[#DC1C24]/40" />
           <p className="text-[11px] text-zinc-500 mt-2 uppercase tracking-widest">
             Screen This Way
