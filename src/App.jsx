@@ -3,7 +3,7 @@ import { Routes, Route } from "react-router-dom";
 import { supabase } from "./supabaseClient";
 import Navbar from "./components/navbar";
 import Home from "./pages/home";
-import MovieDetails from "./pages/MovieDetails";
+import MovieDetails from "./pages/Moviedetails";
 import SeatSelection from "./pages/SeatSelection";
 import MyBookings from "./pages/MyBookings";
 import AdminDashboard from "./pages/AdminDashboard";
