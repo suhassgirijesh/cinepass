@@ -19,27 +19,26 @@ export default function Navbar({ selectedCity, user }) {
 
   return (
     <>
-      <header className="bg-black/95 backdrop-blur-md text-white sticky top-0 z-50 border-b border-white/[0.08]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-50 border-b border-white/10 bg-[#12110f]/95 text-[#f3eee6] backdrop-blur-md">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-3.5 sm:px-8 lg:px-10">
           {/* Brand Logo */}
-          <Link to="/" className="flex items-center gap-2.5 shrink-0 group">
-            <div className="w-8 h-8 rounded-lg bg-[#DC1C24] flex items-center justify-center shadow-md shadow-[#DC1C24]/30 group-hover:scale-105 transition">
-              <Clapperboard className="w-4 h-4 text-white" />
+          <Link to="/" className="group flex shrink-0 items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center border border-[#b84a34]/60 text-[#d48b75] transition group-hover:border-[#d48b75]">
+              <Clapperboard className="h-4 w-4" />
             </div>
-            <span className="text-xl sm:text-2xl font-black tracking-wider">
-              <span className="text-white">CINE</span>
-              <span className="text-[#DC1C24]">PASS</span>
+            <span className="text-lg font-semibold tracking-[0.16em] sm:text-xl">
+              <span className="text-[#f3eee6]">CINE</span><span className="text-[#d08770]">PASS</span>
             </span>
           </Link>
 
           {/* Center Navigation Links */}
-          <nav className="hidden md:flex items-center gap-8 text-sm font-medium">
+          <nav className="hidden items-center gap-8 text-sm md:flex">
             <Link
               to="/"
               className={`transition ${
                 isActive("/")
-                  ? "text-white font-semibold"
-                  : "text-zinc-400 hover:text-white"
+                  ? "text-[#f3eee6]"
+                  : "text-[#9c9389] hover:text-white"
               }`}
             >
               Home
@@ -48,8 +47,8 @@ export default function Navbar({ selectedCity, user }) {
               to="/movie/0"
               className={`transition ${
                 isActive("/movie/0")
-                  ? "text-[#DC1C24] font-semibold"
-                  : "text-zinc-400 hover:text-white"
+                  ? "text-[#d08770]"
+                  : "text-[#9c9389] hover:text-white"
               }`}
             >
               Movies
@@ -58,8 +57,8 @@ export default function Navbar({ selectedCity, user }) {
               to="/bookings"
               className={`transition ${
                 isActive("/bookings")
-                  ? "text-[#DC1C24] font-semibold"
-                  : "text-zinc-400 hover:text-white"
+                  ? "text-[#d08770]"
+                  : "text-[#9c9389] hover:text-white"
               }`}
             >
               My Tickets
@@ -69,31 +68,31 @@ export default function Navbar({ selectedCity, user }) {
           {/* Right Controls */}
           <div className="flex items-center gap-3">
             {/* Location Pill */}
-            <div className="hidden sm:flex items-center gap-1.5 bg-zinc-950 border border-white/10 px-3 py-1.5 rounded-full text-xs text-zinc-300">
-              <MapPin className="w-3.5 h-3.5 text-[#DC1C24]" />
+            <div className="hidden items-center gap-1.5 border-l border-white/15 pl-4 text-xs text-[#b8afa5] sm:flex">
+              <MapPin className="h-3.5 w-3.5 text-[#c66a51]" />
               <span>{selectedCity}</span>
             </div>
 
             {/* Mobile Tickets Button */}
             <Link
               to="/bookings"
-              className="md:hidden flex items-center gap-1.5 text-xs text-zinc-300 hover:text-[#DC1C24] bg-zinc-950 border border-white/10 px-3 py-1.5 rounded-full transition"
+              className="flex items-center gap-1.5 text-xs text-[#b8afa5] transition hover:text-white md:hidden"
             >
-              <Ticket className="w-3.5 h-3.5 text-[#DC1C24]" />
+              <Ticket className="h-3.5 w-3.5 text-[#c66a51]" />
               <span>Tickets</span>
             </Link>
 
             {/* User Profile / Sign In */}
             {user ? (
               <div className="flex items-center gap-2">
-                <span className="flex items-center gap-1.5 bg-zinc-950 border border-white/10 text-zinc-200 text-xs font-semibold px-3 py-1.5 rounded-full">
-                  <User className="w-3.5 h-3.5 text-[#DC1C24]" />
+                <span className="flex items-center gap-1.5 text-xs text-[#ded6cd]">
+                  <User className="h-3.5 w-3.5 text-[#c66a51]" />
                   <span className="max-w-[90px] truncate">{displayName}</span>
                 </span>
                 <button
                   onClick={handleSignOut}
                   title="Sign Out"
-                  className="bg-zinc-950 border border-white/10 hover:border-[#DC1C24] text-zinc-400 hover:text-[#DC1C24] p-2 rounded-full transition cursor-pointer"
+                  className="border-l border-white/15 pl-3 text-[#9c9389] transition hover:text-[#e4a28e] cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                 </button>
@@ -101,7 +100,7 @@ export default function Navbar({ selectedCity, user }) {
             ) : (
               <button
                 onClick={() => setShowAuthModal(true)}
-                className="bg-gradient-to-r from-[#DC1C24] to-[#B91C1C] hover:from-[#EF232C] hover:to-[#DC1C24] text-white text-xs font-bold px-4 py-2 rounded-full shadow-md shadow-[#DC1C24]/30 transition cursor-pointer"
+                className="border border-[#9c5341] px-4 py-2 text-xs font-medium text-[#f3eee6] transition hover:bg-[#a94632] hover:border-[#a94632] cursor-pointer"
               >
                 Sign In
               </button>
