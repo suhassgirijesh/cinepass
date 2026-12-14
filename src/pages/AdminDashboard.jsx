@@ -1,8 +1,6 @@
 import { useState, useEffect } from "react";
 import {
   ShieldCheck,
-  Lock,
-  Mail,
   Ticket,
   IndianRupee,
   Users,
@@ -14,42 +12,11 @@ import {
 import { supabase } from "../supabaseClient";
 
 export default function AdminDashboard({ user }) {
-  const [adminEmail, setAdminEmail] = useState("");
-  const [adminPassword, setAdminPassword] = useState("");
-  const [authError, setAuthError] = useState("");
-  const [authLoading, setAuthLoading] = useState(false);
-
   const [allBookings, setAllBookings] = useState([]);
   const [searchTerm, setSearchTerm] = useState("");
   const [loadingData, setLoadingData] = useState(true);
 
-  const allowedAdminEmail = (import.meta.env.VITE_ADMIN_EMAIL || "").toLowerCase();
-  const isAdmin =
-    Boolean(user?.email) &&
-    allowedAdminEmail !== "" &&
-    user.email.toLowerCase() === allowedAdminEmail;
-
-  const handleAdminLogin = async (e) => {
-    e.preventDefault();
-    setAuthLoading(true);
-    setAuthError("");
-
-    if (adminEmail.trim().toLowerCase() !== allowedAdminEmail) {
-      setAuthLoading(false);
-      setAuthError("Access denied. This email is not authorized as a CinePass Admin.");
-      return;
-    }
-
-    const { error } = await supabase.auth.signInWithPassword({
-      email: adminEmail.trim(),
-      password: adminPassword,
-    });
-
-    setAuthLoading(false);
-    if (error) {
-      setAuthError(error.message);
-    }
-  };
+  const isAdmin = user?.app_metadata?.role === "admin";
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -59,6 +26,7 @@ export default function AdminDashboard({ user }) {
       const { data, error } = await supabase
         .from("bookings")
         .select("*")
+        .eq("status", "confirmed")
         .order("created_at", { ascending: false });
 
       if (!error && data) {
@@ -75,8 +43,12 @@ export default function AdminDashboard({ user }) {
         "postgres_changes",
         { event: "*", schema: "public", table: "bookings" },
         (payload) => {
-          if (payload.eventType === "INSERT") {
-            setAllBookings((prev) => [payload.new, ...prev]);
+          if (payload.eventType === "INSERT" || payload.eventType === "UPDATE") {
+            if (payload.new.status === "confirmed") {
+              setAllBookings((prev) => [payload.new, ...prev.filter((booking) => booking.id !== payload.new.id)]);
+            } else {
+              setAllBookings((prev) => prev.filter((booking) => booking.id !== payload.new.id));
+            }
           } else if (payload.eventType === "DELETE") {
             setAllBookings((prev) => prev.filter((b) => b.id !== payload.old.id));
           }
@@ -103,7 +75,7 @@ export default function AdminDashboard({ user }) {
     const headers = [
       "Booking ID",
       "Attendee Name",
-      "Phone",
+      "Email",
       "Theater",
       "Date",
       "Showtime",
@@ -114,7 +86,7 @@ export default function AdminDashboard({ user }) {
     const rows = allBookings.map((b) => [
       b.booking_id,
       `"${b.customer_name || ""}"`,
-      b.customer_phone,
+      b.customer_email || "",
       `"${b.theater_name || ""}"`,
       b.show_date,
       b.show_time,
@@ -134,7 +106,7 @@ export default function AdminDashboard({ user }) {
   };
 
   // Dedicated Admin Login Screen
-  if (!isAdmin) {
+  if (!user || !isAdmin) {
     return (
       <div className="min-h-screen bg-zinc-950 text-white flex items-center justify-center px-4">
         <div className="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-md p-8 shadow-2xl">
@@ -142,70 +114,12 @@ export default function AdminDashboard({ user }) {
             <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-rose-600/15 border border-rose-500/30 text-rose-500 mb-3">
               <ShieldCheck className="w-6 h-6" />
             </div>
-            <h1 className="text-xl font-extrabold">CinePass Admin Portal</h1>
+            <h1 className="text-xl font-extrabold">Restricted area</h1>
             <p className="text-xs text-zinc-400 mt-1">
-              Restricted access for show organizers & box-office managers
+              {user ? "This account is not authorized." : "Sign in with your authorized Google account."}
             </p>
           </div>
-
-          {user && !isAdmin && (
-            <div className="bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs p-3 rounded-lg mb-4 flex items-center justify-between gap-2">
-              <span>
-                Signed in as <strong>{user.email || user.phone}</strong> (Not Admin)
-              </span>
-              <button
-                type="button"
-                onClick={() => supabase.auth.signOut()}
-                className="underline font-semibold shrink-0 cursor-pointer"
-              >
-                Switch Account
-              </button>
-            </div>
-          )}
-
-          {authError && (
-            <div className="bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs px-3.5 py-2.5 rounded-lg mb-4">
-              {authError}
-            </div>
-          )}
-
-          <form onSubmit={handleAdminLogin} autoComplete="off" className="space-y-4">
-            <div className="relative">
-              <Mail className="w-4 h-4 text-zinc-500 absolute left-3.5 top-3" />
-              <input
-                type="email"
-                name="cinepass_admin_email"
-                autoComplete="off"
-                required
-                placeholder="Admin Email Address"
-                value={adminEmail}
-                onChange={(e) => setAdminEmail(e.target.value)}
-                className="w-full bg-zinc-950 border border-zinc-700 focus:border-rose-500 rounded-lg pl-10 pr-4 py-2.5 text-sm text-white outline-none"
-              />
-            </div>
-
-            <div className="relative">
-              <Lock className="w-4 h-4 text-zinc-500 absolute left-3.5 top-3" />
-              <input
-                type="password"
-                name="cinepass_admin_pass"
-                autoComplete="new-password"
-                required
-                placeholder="Admin Password"
-                value={adminPassword}
-                onChange={(e) => setAdminPassword(e.target.value)}
-                className="w-full bg-zinc-950 border border-zinc-700 focus:border-rose-500 rounded-lg pl-10 pr-4 py-2.5 text-sm text-white outline-none"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={authLoading}
-              className="w-full bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white font-bold py-2.5 rounded-lg shadow-lg shadow-rose-600/25 transition cursor-pointer"
-            >
-              {authLoading ? "Verifying Admin..." : "Sign In to Admin Dashboard"}
-            </button>
-          </form>
+          {user && <p className="text-center text-xs text-zinc-500">Signed in as {user.email}</p>}
         </div>
       </div>
     );
@@ -220,7 +134,7 @@ export default function AdminDashboard({ user }) {
     (b) =>
       b.customer_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       b.booking_id?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      b.customer_phone?.includes(searchTerm) ||
+      b.customer_email?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       b.seat?.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
@@ -306,7 +220,7 @@ export default function AdminDashboard({ user }) {
                 <tr>
                   <th className="px-4 py-3">Booking ID</th>
                   <th className="px-4 py-3">Attendee</th>
-                  <th className="px-4 py-3">Phone</th>
+                  <th className="px-4 py-3">Email</th>
                   <th className="px-4 py-3">Theater & Show</th>
                   <th className="px-4 py-3">Seat</th>
                   <th className="px-4 py-3">Payment ID</th>
@@ -334,7 +248,7 @@ export default function AdminDashboard({ user }) {
                         {b.booking_id}
                       </td>
                       <td className="px-4 py-3 font-semibold">{b.customer_name}</td>
-                      <td className="px-4 py-3 text-zinc-300">{b.customer_phone}</td>
+                      <td className="px-4 py-3 text-zinc-300">{b.customer_email || "—"}</td>
                       <td className="px-4 py-3 text-zinc-400">
                         {b.theater_name} • {b.show_date} ({b.show_time})
                       </td>

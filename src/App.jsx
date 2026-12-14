@@ -12,20 +12,19 @@ export default function App() {
   const [selectedCity, setSelectedCity] = useState("Bengaluru");
   const [searchQuery, setSearchQuery] = useState("");
   const [user, setUser] = useState(null);
-  const [bookings, setBookings] = useState([]);
+  const [authReady, setAuthReady] = useState(false);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setUser(session?.user ?? null);
+      setAuthReady(true);
     });
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
       setUser(session?.user ?? null);
-      if (!session?.user) {
-        setBookings([]);
-      }
+      setAuthReady(true);
     });
 
     return () => subscription.unsubscribe();
@@ -49,21 +48,9 @@ export default function App() {
           path="/movie/:id"
           element={<MovieDetails selectedCity={selectedCity} />}
         />
-        <Route
-          path="/seats/:id"
-          element={
-            <SeatSelection
-              bookings={bookings}
-              setBookings={setBookings}
-              user={user}
-            />
-          }
-        />
-        <Route
-          path="/bookings"
-          element={<MyBookings bookings={bookings} user={user} />}
-        />
-        <Route path="/admin" element={<AdminDashboard user={user} />} />
+        <Route path="/seats/:id" element={<SeatSelection user={user} />} />
+        <Route path="/bookings" element={authReady ? <MyBookings user={user} /> : <div className="min-h-screen bg-black" />} />
+        <Route path="/admin" element={authReady ? <AdminDashboard user={user} /> : <div className="min-h-screen bg-black" />} />
       </Routes>
     </div>
   );

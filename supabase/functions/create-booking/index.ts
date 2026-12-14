@@ -1,0 +1,99 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": Deno.env.get("APP_ORIGIN") || "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (req.method !== "POST") return Response.json({ error: "Method not allowed" }, { status: 405, headers: corsHeaders });
+  try {
+    const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
+    const token = req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "");
+    if (!token) return Response.json({ error: "Sign in is required." }, { status: 401, headers: corsHeaders });
+
+    const authClient = createClient(supabaseUrl, anonKey, { global: { headers: { Authorization: `Bearer ${token}` } } });
+    const { data: { user }, error: authError } = await authClient.auth.getUser();
+    if (authError || !user || !user.email) return Response.json({ error: "Valid Google sign in is required." }, { status: 401, headers: corsHeaders });
+    if (user.app_metadata?.provider !== "google" && !user.app_metadata?.providers?.includes("google")) {
+      return Response.json({ error: "Sign in with Google to book." }, { status: 403, headers: corsHeaders });
+    }
+
+    const { movieTitle, theaterName, showDate, showTime, seats, customerName } = await req.json();
+    if (typeof movieTitle !== "string" || movieTitle.length > 160 || typeof theaterName !== "string" || theaterName.length > 160 || typeof customerName !== "string" || !customerName.trim() || customerName.length > 120 || typeof showDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(showDate) || typeof showTime !== "string" || showTime.length > 40 || !Array.isArray(seats) || seats.length < 1 || seats.length > 10 || seats.some((seat) => typeof seat !== "string" || !/^[A-H](?:[1-9]|1[0-2])$/.test(seat)) || new Set(seats).size !== seats.length) {
+      return Response.json({ error: "Invalid booking details." }, { status: 400, headers: corsHeaders });
+    }
+
+    const secretKey = Deno.env.get("RAZORPAY_KEY_SECRET");
+    const publicKey = Deno.env.get("RAZORPAY_KEY_ID");
+    if (!secretKey || !publicKey) return Response.json({ error: "Payments are not configured." }, { status: 503, headers: corsHeaders });
+
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (!serviceRoleKey) return Response.json({ error: "Booking service is not configured." }, { status: 503, headers: corsHeaders });
+    const admin = createClient(supabaseUrl, serviceRoleKey);
+    const bookingId = crypto.randomUUID();
+    const pricePaise = Number(Deno.env.get("TICKET_PRICE_PAISE") || "15000");
+    if (!Number.isSafeInteger(pricePaise) || pricePaise < 100) return Response.json({ error: "Invalid ticket pricing configuration." }, { status: 500, headers: corsHeaders });
+    const amount = pricePaise * seats.length;
+    const { error: reserveError } = await admin.rpc("reserve_booking_seats", {
+      p_booking_id: bookingId,
+      p_user_id: user.id,
+      p_movie_title: movieTitle,
+      p_theater_name: theaterName,
+      p_show_date: showDate,
+      p_show_time: showTime,
+      p_seats: seats,
+      p_customer_name: customerName.trim(),
+      p_amount: amount,
+      p_price_per_seat: pricePaise,
+    });
+    if (reserveError) {
+      const conflict = reserveError.message.includes("SEAT_UNAVAILABLE");
+      return Response.json({ error: conflict ? "One or more selected seats are no longer available." : "Could not reserve seats." }, { status: conflict ? 409 : 500, headers: corsHeaders });
+    }
+
+    const appOrigin = Deno.env.get("APP_ORIGIN") || req.headers.get("origin") || "https://cinepass.vercel.app";
+    const response = await fetch("https://api.razorpay.com/v1/payment_links", {
+      method: "POST",
+      headers: {
+        Authorization: `Basic ${btoa(`${publicKey}:${secretKey}`)}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        amount,
+        currency: "INR",
+        accept_partial: false,
+        expire_by: Math.floor(Date.now() / 1000) + 900,
+        reference_id: bookingId,
+        description: `CinePass ${movieTitle} (${seats.join(", ")})`,
+        callback_url: `${appOrigin}/bookings?booking_id=${encodeURIComponent(bookingId)}`,
+        callback_method: "get",
+        customer: { name: customerName.trim(), email: user.email },
+        notify: { sms: false, email: false },
+        notes: { booking_id: bookingId, user_id: user.id },
+        reminder_enable: false,
+      }),
+    });
+    const paymentLink = await response.json();
+    if (!response.ok || !paymentLink.short_url) {
+      await admin.rpc("release_booking_reservation", { p_booking_id: bookingId });
+      console.error("Razorpay payment link creation failed", paymentLink.error?.code || response.status);
+      return Response.json({ error: "Could not create a payment link." }, { status: 502, headers: corsHeaders });
+    }
+
+    const { error: linkError } = await admin.rpc("set_booking_payment_link", { p_booking_id: bookingId, p_payment_link_id: paymentLink.id });
+    if (linkError) {
+      await admin.rpc("release_booking_reservation", { p_booking_id: bookingId });
+      console.error("Could not attach payment link to reservation", linkError);
+      return Response.json({ error: "Could not prepare the reservation." }, { status: 500, headers: corsHeaders });
+    }
+    return Response.json({ shortUrl: paymentLink.short_url, bookingId }, { headers: corsHeaders });
+  } catch (error) {
+    console.error("Booking creation failed", error);
+    return Response.json({ error: "Could not start booking." }, { status: 500, headers: corsHeaders });
+  }
+});

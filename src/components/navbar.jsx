@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { Clapperboard, MapPin, Ticket, Shield, User, LogOut } from "lucide-react";
+import { Clapperboard, MapPin, Ticket, User, LogOut } from "lucide-react";
 import { supabase } from "../supabaseClient";
 import AuthModal from "./Authmodal";
 
@@ -81,16 +81,6 @@ export default function Navbar({ selectedCity, user }) {
             >
               <Ticket className="w-3.5 h-3.5 text-[#DC1C24]" />
               <span>Tickets</span>
-            </Link>
-
-            {/* Admin Link */}
-            <Link
-              to="/admin"
-              title="Admin Dashboard"
-              className="flex items-center gap-1 text-xs text-zinc-400 hover:text-white bg-zinc-950 border border-white/10 hover:border-[#DC1C24]/50 px-2.5 py-1.5 rounded-full transition"
-            >
-              <Shield className="w-3.5 h-3.5 text-[#DC1C24]" />
-              <span className="hidden lg:inline">Admin</span>
             </Link>
 
             {/* User Profile / Sign In */}

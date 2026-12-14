@@ -169,10 +169,10 @@ export const THEATERS = [
     mapLink:
       "https://www.google.com/maps/search/?api=1&query=SRV+Preview+Theatre+Malleshwaram+Bengaluru",
     timings: ["02:10 PM", "03:30 PM"],
-    price: 1, // <-- Change back to 150 after testing
+    price: 150,
     shows: [
-      { id: "show-1", time: "02:10 PM", format: "2D • Digital", price: 1 },
-      { id: "show-2", time: "03:30 PM", format: "2D • Digital", price: 1 },
+      { id: "show-1", time: "02:10 PM", format: "2D • Digital", price: 150 },
+      { id: "show-2", time: "03:30 PM", format: "2D • Digital", price: 150 },
     ],
   },
 ];

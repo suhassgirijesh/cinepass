@@ -2,93 +2,45 @@ import { useState } from "react";
 import { X, ShieldCheck, Ticket, Loader2 } from "lucide-react";
 import { supabase } from "../supabaseClient";
 
-const RAZORPAY_PAGE_URL = "https://rzp.io/rzp/tpUV7im";
-
 export default function PaymentModal({
   isOpen,
   onClose,
   bookingSummary,
   user,
+  onPaymentStarted,
 }) {
   const [loading, setLoading] = useState(false);
-
   if (!isOpen || !bookingSummary) return null;
 
-  const {
-    movieTitle,
-    theaterName,
-    date,
-    time,
-    seats,
-    baseAmount,
-    customerName,
-    customerPhone,
-  } = bookingSummary;
+  const { movieTitle, theaterName, date, time, seats, baseAmount, customerName } =
+    bookingSummary;
 
-  const convenienceFee = 0;
-  const grandTotal = Number(baseAmount + convenienceFee).toFixed(2);
-
-  const handleRazorpayPagePay = async () => {
+  const startCheckout = async () => {
+    if (!user) {
+      alert("Sign in with Google to continue.");
+      return;
+    }
     setLoading(true);
-
-    // 1. Re-verify seats are still free in Supabase before redirecting
-    const { data: conflictRows, error: checkError } = await supabase
-      .from("bookings")
-      .select("seat")
-      .eq("movie_title", movieTitle)
-      .eq("theater_name", theaterName)
-      .eq("show_date", date)
-      .eq("show_time", time)
-      .in("seat", seats);
-
-    if (checkError) {
-      setLoading(false);
-      alert(`Seat check failed: ${checkError.message}`);
-      return;
-    }
-
-    if (conflictRows && conflictRows.length > 0) {
-      setLoading(false);
-      alert(
-        `Seat(s) ${conflictRows
-          .map((r) => r.seat)
-          .join(", ")} were just taken! Please pick different seats.`
-      );
-      onClose();
-      return;
-    }
-
-    // 2. Save pending booking locally as a backup before Razorpay redirect
-    const bookingRef = `CP${Date.now()}`;
-    const pendingBooking = {
-      bookingRef,
-      movieTitle,
-      theaterName,
-      date,
-      time,
-      seats,
-      grandTotal: Number(grandTotal),
-      customerName,
-      customerPhone,
-    };
-    localStorage.setItem(
-      "cinepass_pending_razorpay",
-      JSON.stringify(pendingBooking)
-    );
-
-    // 3. Pre-fill Razorpay Payment Page input fields via URL query params
-    const encodedMeta = `${bookingRef}|${user?.id || ""}|${movieTitle}|${theaterName}|${date}|${time}|${seats.join(",")}|${customerName || ""}|${customerPhone || ""}`;
-
-    const params = new URLSearchParams({
-      amount: String(Math.round(Number(grandTotal))),
-      email: user?.email || "tickets@cinepass.in",
-      phone: customerPhone || "",
-      seat_numbers: seats.join(", "),
-      showtime: `${date} ${time}`,
-      booking_ref: encodedMeta,
+    const { data, error } = await supabase.functions.invoke("create-booking", {
+      body: {
+        movieTitle,
+        theaterName,
+        showDate: date,
+        showTime: time,
+        seats,
+        customerName,
+      },
     });
 
-    window.location.href = `${RAZORPAY_PAGE_URL}?${params.toString()}`;
+    if (error || !data?.shortUrl) {
+      setLoading(false);
+      alert(data?.error || error?.message || "Could not start a secure checkout.");
+      return;
+    }
+
+    localStorage.setItem("cinepass_pending_booking", JSON.stringify({ bookingId: data.bookingId }));
+    onPaymentStarted?.();
+    window.location.assign(data.shortUrl);
   };
 
   return (
@@ -99,82 +51,26 @@ export default function PaymentModal({
             <Ticket className="w-5 h-5 text-[#DC1C24]" />
             <h2 className="font-bold text-lg">Confirm Booking</h2>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={loading}
-            className="p-1.5 rounded-lg hover:bg-white/10 text-zinc-400 cursor-pointer"
-          >
+          <button type="button" onClick={onClose} disabled={loading} className="p-1.5 rounded-lg hover:bg-white/10 text-zinc-400 cursor-pointer">
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <div className="py-5 space-y-3 text-sm">
-          <div className="flex justify-between">
-            <span className="text-zinc-400">Movie</span>
-            <span className="font-semibold">{movieTitle}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-zinc-400">Venue</span>
-            <span className="font-semibold text-right">{theaterName}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-zinc-400">Showtime</span>
-            <span className="font-semibold">
-              {date} • {time}
-            </span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-zinc-400">Seats ({seats.length})</span>
-            <span className="font-bold text-[#EF232C]">{seats.join(", ")}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-zinc-400">Attendee</span>
-            <span className="font-medium">
-              {customerName} ({customerPhone})
-            </span>
-          </div>
-
-          <div className="border-t border-white/10 pt-3 mt-3 space-y-1.5">
-            <div className="flex justify-between text-zinc-400">
-              <span>Tickets ({seats.length})</span>
-              <span>₹{baseAmount}</span>
-            </div>
-            {convenienceFee > 0 && (
-              <div className="flex justify-between text-zinc-400">
-                <span>Convenience Fee</span>
-                <span>₹{convenienceFee}</span>
-              </div>
-            )}
-            <div className="flex justify-between text-base font-extrabold pt-1">
-              <span>Total Payable</span>
-              <span className="text-[#EF232C]">₹{grandTotal}</span>
-            </div>
+          <div className="flex justify-between"><span className="text-zinc-400">Movie</span><span className="font-semibold">{movieTitle}</span></div>
+          <div className="flex justify-between"><span className="text-zinc-400">Venue</span><span className="font-semibold text-right">{theaterName}</span></div>
+          <div className="flex justify-between"><span className="text-zinc-400">Showtime</span><span className="font-semibold">{date} • {time}</span></div>
+          <div className="flex justify-between"><span className="text-zinc-400">Seats ({seats.length})</span><span className="font-bold text-[#EF232C]">{seats.join(", ")}</span></div>
+          <div className="flex justify-between"><span className="text-zinc-400">Attendee</span><span className="font-medium">{customerName}</span></div>
+          <div className="border-t border-white/10 pt-3 mt-3 flex justify-between text-base font-extrabold">
+            <span>Total Payable</span><span className="text-[#EF232C]">₹{baseAmount}</span>
           </div>
         </div>
 
-        <button
-          type="button"
-          disabled={loading}
-          onClick={handleRazorpayPagePay}
-          className="w-full bg-[#DC1C24] hover:bg-[#EF232C] disabled:opacity-60 text-white font-bold py-3 rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-[#DC1C24]/25 transition cursor-pointer"
-        >
-          {loading ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              Redirecting to Razorpay...
-            </>
-          ) : (
-            <>
-              <ShieldCheck className="w-4 h-4" />
-              Pay ₹{grandTotal} via Razorpay
-            </>
-          )}
+        <button type="button" disabled={loading} onClick={startCheckout} className="w-full bg-[#DC1C24] hover:bg-[#EF232C] disabled:opacity-60 text-white font-bold py-3 rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-[#DC1C24]/25 transition cursor-pointer">
+          {loading ? <><Loader2 className="w-4 h-4 animate-spin" /> Securing seats...</> : <><ShieldCheck className="w-4 h-4" /> Continue to secure payment</>}
         </button>
-
-        <p className="text-[11px] text-zinc-500 text-center mt-3">
-          Secured by Razorpay • UPI, Cards & NetBanking
-        </p>
+        <p className="text-[11px] text-zinc-500 text-center mt-3">Seats are reserved briefly while you complete payment.</p>
       </div>
     </div>
   );

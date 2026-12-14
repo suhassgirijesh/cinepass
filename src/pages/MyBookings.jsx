@@ -7,7 +7,6 @@ import {
   MapPin,
   QrCode,
   Lock,
-  CheckCircle2,
   AlertCircle,
 } from "lucide-react";
 import { supabase } from "../supabaseClient";
@@ -20,53 +19,34 @@ export default function MyBookings({ user }) {
   const [paymentBanner, setPaymentBanner] = useState(null);
 
   useEffect(() => {
-    const paymentStatus =
-      searchParams.get("payment") || searchParams.get("payu_status");
-    const newBookingId = searchParams.get("booking_id");
-
-    if (paymentStatus === "success") {
-      const pendingRaw = localStorage.getItem("cinepass_pending_razorpay");
-      let fallbackRef = newBookingId;
-      if (pendingRaw) {
-        try {
-          const parsed = JSON.parse(pendingRaw);
-          if (!fallbackRef && parsed?.bookingRef) {
-            fallbackRef = parsed.bookingRef;
-          }
-        } catch (_) {}
-      }
-      localStorage.removeItem("cinepass_pending_razorpay");
-      localStorage.removeItem("cinepass_pending_payu");
-
-      setPaymentBanner({
-        type: "success",
-        message: `Payment confirmed! Your M-Ticket (${fallbackRef || "Confirmed"}) is ready below.`,
-      });
-      setSearchParams({}, { replace: true });
-    } else if (paymentStatus === "failed") {
-      setPaymentBanner({
-        type: "failed",
-        message: "Payment was not completed or failed. No seats were charged.",
-      });
-      setSearchParams({}, { replace: true });
+    const bookingId = searchParams.get("booking_id");
+    const pendingRaw = localStorage.getItem("cinepass_pending_booking");
+    if (bookingId || pendingRaw) {
+      queueMicrotask(() => setPaymentBanner({
+        type: "pending",
+        message: "We’re verifying your payment. Your M-Ticket will appear here after confirmation.",
+      }));
+      if (bookingId) setSearchParams({}, { replace: true });
+      localStorage.removeItem("cinepass_pending_booking");
     }
   }, [searchParams, setSearchParams]);
 
   useEffect(() => {
     let retryTimer;
 
-    const fetchUserTickets = async () => {
+    const fetchUserTickets = async (showLoader = false) => {
       if (!user) {
         setMyTickets([]);
         setLoading(false);
         return;
       }
 
-      setLoading(true);
+      if (showLoader) setLoading(true);
       const { data, error } = await supabase
         .from("bookings")
         .select("*")
         .eq("user_id", user.id)
+        .eq("status", "confirmed")
         .order("created_at", { ascending: false });
 
       if (!error && data) {
@@ -86,7 +66,7 @@ export default function MyBookings({ user }) {
                 seats: [],
                 totalAmount: 0,
                 customerName: row.customer_name || user.email || "Guest",
-                customerPhone: row.customer_phone || "",
+                customerPhone: "",
                 paymentId: row.payment_id,
               };
             }
@@ -100,17 +80,16 @@ export default function MyBookings({ user }) {
       setLoading(false);
     };
 
-    fetchUserTickets();
+    fetchUserTickets(true);
 
-    // Re-fetch once after 2.5s when returning from Razorpay so webhook rows appear immediately
-    if (paymentBanner?.type === "success") {
-      retryTimer = setTimeout(fetchUserTickets, 2500);
-    }
+    retryTimer = setInterval(() => {
+      if (document.visibilityState === "visible") fetchUserTickets();
+    }, 5000);
 
     return () => {
       if (retryTimer) clearTimeout(retryTimer);
     };
-  }, [user, paymentBanner]);
+  }, [user]);
 
   if (!user) {
     return (
@@ -134,14 +113,10 @@ export default function MyBookings({ user }) {
             className={`mb-6 rounded-xl border px-4 py-3 text-sm flex items-center gap-2.5 ${
               paymentBanner.type === "success"
                 ? "bg-emerald-950/60 border-emerald-500/40 text-emerald-300"
-                : "bg-rose-950/60 border-rose-500/40 text-rose-300"
+                : "bg-amber-950/60 border-amber-500/40 text-amber-300"
             }`}
           >
-            {paymentBanner.type === "success" ? (
-              <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-400" />
-            ) : (
-              <AlertCircle className="w-5 h-5 shrink-0 text-rose-400" />
-            )}
+            <AlertCircle className="w-5 h-5 shrink-0 text-amber-400" />
             <span>{paymentBanner.message}</span>
           </div>
         )}
@@ -154,7 +129,7 @@ export default function MyBookings({ user }) {
             </h1>
             <p className="text-xs text-zinc-400 mt-1">
               Showing bookings only for{" "}
-              <span className="text-zinc-200">{user.email || user.phone}</span>
+              <span className="text-zinc-200">{user.email}</span>
             </p>
           </div>
           <span className="text-xs bg-zinc-900 border border-zinc-800 px-3 py-1.5 rounded-full text-zinc-300">

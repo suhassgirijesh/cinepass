@@ -1,0 +1,54 @@
+create or replace function public.reserve_booking_seats(
+  p_booking_id uuid,
+  p_user_id uuid,
+  p_movie_title text,
+  p_theater_name text,
+  p_show_date text,
+  p_show_time text,
+  p_seats text[],
+  p_customer_name text,
+  p_amount integer,
+  p_price_per_seat integer
+) returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_seat text;
+  v_status text;
+  v_expires timestamptz;
+begin
+  if p_user_id is null or p_show_date !~ '^\d{4}-\d{2}-\d{2}$' or cardinality(p_seats) < 1 or cardinality(p_seats) > 10
+    or p_amount <> p_price_per_seat * cardinality(p_seats) then
+    raise exception 'INVALID_BOOKING';
+  end if;
+  lock table public.bookings in share row exclusive mode;
+  delete from public.bookings
+   where status = 'pending' and reservation_expires_at <= now();
+  foreach v_seat in array p_seats loop
+    if v_seat !~ '^[A-H]([1-9]|1[0-2])$' then raise exception 'INVALID_SEAT'; end if;
+    select b.status, b.reservation_expires_at into v_status, v_expires
+      from public.bookings b
+       where b.movie_title = p_movie_title and b.theater_name = p_theater_name
+         and b.show_date = p_show_date and b.show_time = p_show_time
+         and b.seat = v_seat
+      limit 1;
+    if found and (v_status <> 'pending' or v_expires > now()) then raise exception 'SEAT_UNAVAILABLE'; end if;
+    if found then
+      update public.bookings b set reservation_expires_at = now() + interval '15 minutes'
+       where b.movie_title = p_movie_title and b.theater_name = p_theater_name
+         and b.show_date = p_show_date and b.show_time = p_show_time and b.seat = v_seat
+         and b.status = 'pending' and b.reservation_expires_at <= now();
+    end if;
+  end loop;
+  insert into public.bookings (
+    booking_id, user_id, movie_title, theater_name, show_date, show_time, seat,
+    customer_name, customer_email, price, status, reservation_expires_at, created_at
+  )
+  select p_booking_id::text, p_user_id, p_movie_title, p_theater_name, p_show_date,
+         p_show_time, selected.seat, p_customer_name,
+         (select u.email from auth.users u where u.id = p_user_id),
+         p_price_per_seat::numeric / 100, 'pending', now() + interval '15 minutes', now()
+    from unnest(p_seats) as selected(seat);
+end;
+$$;
+revoke all on function public.reserve_booking_seats(uuid, uuid, text, text, text, text, text[], text, integer, integer) from public, anon, authenticated;
+grant execute on function public.reserve_booking_seats(uuid, uuid, text, text, text, text, text[], text, integer, integer) to service_role;

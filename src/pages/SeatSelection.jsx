@@ -4,10 +4,6 @@ import { ArrowLeft } from "lucide-react";
 import { supabase } from "../supabaseClient";
 import PaymentModal from "../components/PaymentModal";
 
-// TEMPORARY TESTING OVERRIDE:
-// Set to 1 for ₹1 Razorpay test bookings; set to null to use theater.price (₹150)
-const TEST_TICKET_PRICE = 1;
-
 // Exact 86-seater layout for SRV Theatre, Malleshwaram (8 rows: A-H)
 // Front 3 rows (A-C): 12 seats each = 36 seats
 // Rear 5 rows (D-H): 5 left + 5 right around central booth = 50 seats
@@ -23,15 +19,12 @@ const SRV_SEAT_LAYOUT = [
   { row: "A", full: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] },
 ];
 
-export default function SeatSelection({ bookings, setBookings, user }) {
+export default function SeatSelection({ user }) {
   const { state } = useLocation();
   const navigate = useNavigate();
   const [selectedSeats, setSelectedSeats] = useState([]);
   const [bookedSeats, setBookedSeats] = useState([]);
-  const [customerName, setCustomerName] = useState(
-    user?.user_metadata?.full_name || ""
-  );
-  const [customerPhone, setCustomerPhone] = useState("");
+  const [customerName, setCustomerName] = useState(user?.user_metadata?.full_name || "");
   const [showPayment, setShowPayment] = useState(false);
 
   const movie = state?.movie;
@@ -39,66 +32,34 @@ export default function SeatSelection({ bookings, setBookings, user }) {
   const time = state?.time;
   const date = state?.date;
 
-  const effectivePrice =
-    TEST_TICKET_PRICE !== null ? TEST_TICKET_PRICE : theater?.price || 150;
-
-  useEffect(() => {
-    if (user?.user_metadata?.full_name && !customerName) {
-      setCustomerName(user.user_metadata.full_name);
-    }
-  }, [user]);
+  const effectivePrice = theater?.price || 150;
 
   useEffect(() => {
     if (!movie || !theater || !date || !time) return;
 
     const fetchBookedSeats = async () => {
       const { data, error } = await supabase
-        .from("bookings")
-        .select("seat")
-        .eq("movie_title", movie.title)
-        .eq("theater_name", theater.name)
-        .eq("show_date", date)
-        .eq("show_time", time);
+        .rpc("get_show_booked_seats", {
+          p_movie_title: movie.title,
+          p_theater_name: theater.name,
+          p_show_date: date,
+          p_show_time: time,
+        });
 
       if (!error && data) {
-        const occupied = data.map((row) => row.seat);
+        const occupied = data
+          .filter((row) => !row.reservation_expires_at || new Date(row.reservation_expires_at).getTime() > Date.now())
+          .map((row) => row.seat);
         setBookedSeats(occupied);
         setSelectedSeats((prev) => prev.filter((s) => !occupied.includes(s)));
       }
     };
 
     fetchBookedSeats();
-
-    const channel = supabase
-      .channel(`seats-${theater.name}-${date}-${time}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "bookings" },
-        (payload) => {
-          if (payload.eventType === "INSERT") {
-            const row = payload.new;
-            if (
-              row &&
-              row.movie_title === movie.title &&
-              row.theater_name === theater.name &&
-              row.show_date === date &&
-              row.show_time === time
-            ) {
-              setBookedSeats((prev) =>
-                prev.includes(row.seat) ? prev : [...prev, row.seat]
-              );
-              setSelectedSeats((prev) => prev.filter((s) => s !== row.seat));
-            }
-          } else if (payload.eventType === "DELETE") {
-            // Re-fetch so deletions work even if REPLICA IDENTITY FULL isn't enabled
-            fetchBookedSeats();
-          }
-        }
-      )
-      .subscribe();
+    const refreshTimer = setInterval(fetchBookedSeats, 5000);
 
     return () => {
-      supabase.removeChannel(channel);
+      clearInterval(refreshTimer);
     };
   }, [movie, theater, date, time]);
 
@@ -118,6 +79,10 @@ export default function SeatSelection({ bookings, setBookings, user }) {
 
   const toggleSeat = (seatId) => {
     if (bookedSeats.includes(seatId)) return;
+    if (!selectedSeats.includes(seatId) && selectedSeats.length >= 10) {
+      alert("You can book up to 10 seats per checkout.");
+      return;
+    }
     setSelectedSeats((prev) =>
       prev.includes(seatId) ? prev.filter((s) => s !== seatId) : [...prev, seatId]
     );
@@ -128,64 +93,23 @@ export default function SeatSelection({ bookings, setBookings, user }) {
 
   const handleOpenPayment = (e) => {
     e.preventDefault();
-    if (!customerName.trim() || !customerPhone.trim()) {
-      alert("Please enter your name and phone number for your M-Ticket.");
+    if (!user) {
+      alert("Please sign in with Google before booking seats.");
+      return;
+    }
+    if (!customerName.trim() || selectedSeats.length === 0) {
+      alert("Please enter your name and select at least one seat.");
       return;
     }
     setShowPayment(true);
   };
 
-  const handlePaymentSuccess = async (paymentId, grandTotal) => {
+  const handleCancelHold = async () => {
+    // Booking holds expire automatically after 15 minutes if checkout is closed.
     setShowPayment(false);
-    const bookingId = `CP-${Math.floor(100000 + Math.random() * 900000)}`;
-    const sortedSeats = [...selectedSeats].sort();
-
-    const rowsToInsert = sortedSeats.map((seat) => ({
-      booking_id: bookingId,
-      movie_title: movie.title,
-      theater_name: theater.name,
-      show_date: date,
-      show_time: time,
-      seat,
-      customer_name: customerName.trim(),
-      customer_phone: customerPhone.trim(),
-      price: effectivePrice,
-      user_id: user?.id || null,
-      payment_id: paymentId,
-    }));
-
-    const { error } = await supabase.from("bookings").insert(rowsToInsert);
-
-    if (error) {
-      if (error.code === "23505") {
-        alert(
-          "One of your selected seats was just booked by someone else! Please pick another seat."
-        );
-      } else {
-        alert(`Booking error: ${error.message}`);
-      }
-      return;
-    }
-
-    const newTicket = {
-      id: bookingId,
-      movieTitle: movie.title,
-      poster: movie.poster,
-      theaterName: theater.name,
-      date,
-      time,
-      seats: sortedSeats,
-      totalAmount: grandTotal,
-      customerName: customerName.trim(),
-      customerPhone: customerPhone.trim(),
-      paymentId,
-    };
-
-    const updated = [newTicket, ...bookings];
-    setBookings(updated);
-    localStorage.setItem("cinepass_my_tickets", JSON.stringify(updated));
-    navigate("/bookings");
   };
+
+  const handlePaymentStarted = () => setShowPayment(false);
 
   const renderSeatButton = (rowLetter, col) => {
     const seatId = `${rowLetter}${col}`;
@@ -237,10 +161,7 @@ export default function SeatSelection({ bookings, setBookings, user }) {
             <span className="text-xs font-semibold bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 px-3 py-1 rounded-full">
               {availableCount} / 86 Left
             </span>
-            <span className="text-xs font-semibold bg-[#DC1C24]/15 border border-[#DC1C24]/30 text-[#EF232C] px-3 py-1 rounded-full">
-              ₹{effectivePrice} / ticket
-              {TEST_TICKET_PRICE !== null ? " (Test)" : ""}
-            </span>
+            <span className="text-xs font-semibold bg-[#DC1C24]/15 border border-[#DC1C24]/30 text-[#EF232C] px-3 py-1 rounded-full">₹{effectivePrice} / ticket</span>
           </div>
         </div>
       </div>
@@ -323,14 +244,6 @@ export default function SeatSelection({ bookings, setBookings, user }) {
                 onChange={(e) => setCustomerName(e.target.value)}
                 className="bg-black border border-white/15 focus:border-[#DC1C24] rounded-lg px-3.5 py-2 text-sm text-white outline-none"
               />
-              <input
-                type="tel"
-                required
-                placeholder="Phone Number"
-                value={customerPhone}
-                onChange={(e) => setCustomerPhone(e.target.value)}
-                className="bg-black border border-white/15 focus:border-[#DC1C24] rounded-lg px-3.5 py-2 text-sm text-white outline-none"
-              />
             </div>
 
             <div className="flex items-center justify-between w-full md:w-auto gap-6">
@@ -359,7 +272,7 @@ export default function SeatSelection({ bookings, setBookings, user }) {
       {/* Payment Gateway Modal */}
       <PaymentModal
         isOpen={showPayment}
-        onClose={() => setShowPayment(false)}
+        onClose={handleCancelHold}
         bookingSummary={{
           movieTitle: movie.title,
           theaterName: theater.name,
@@ -368,9 +281,10 @@ export default function SeatSelection({ bookings, setBookings, user }) {
           seats: [...selectedSeats].sort(),
           baseAmount,
           customerName: customerName.trim(),
-          customerPhone: customerPhone.trim(),
+          userId: user?.id,
         }}
-        onPaymentSuccess={handlePaymentSuccess}
+        onPaymentStarted={handlePaymentStarted}
+        user={user}
       />
     </div>
   );

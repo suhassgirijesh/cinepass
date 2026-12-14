@@ -1,81 +1,45 @@
-﻿import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-async function verifyWebhookSignature(body: string, signature: string, secret: string) {
-  const encoder = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"]
-  );
-  const signed = await crypto.subtle.sign("HMAC", key, encoder.encode(body));
-  const expected = Array.from(new Uint8Array(signed))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-  return expected === signature;
+async function verifySignature(body: string, signature: string, secret: string) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const result = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body)));
+  const expected = Array.from(result, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  if (signature.length !== expected.length) return false;
+  let mismatch = 0;
+  for (let index = 0; index < expected.length; index += 1) mismatch |= expected.charCodeAt(index) ^ signature.charCodeAt(index);
+  return mismatch === 0;
 }
 
-serve(async (req) => {
+Deno.serve(async (req: Request) => {
+  if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
   try {
     const rawBody = await req.text();
+    const secret = Deno.env.get("RAZORPAY_WEBHOOK_SECRET");
     const signature = req.headers.get("x-razorpay-signature") || "";
-    const webhookSecret = Deno.env.get("RAZORPAY_WEBHOOK_SECRET")!;
-
-    const isValid = await verifyWebhookSignature(rawBody, signature, webhookSecret);
-    if (!isValid) return new Response("Invalid signature", { status: 401 });
+    if (!secret || !(await verifySignature(rawBody, signature, secret))) return new Response("Invalid signature", { status: 401 });
 
     const event = JSON.parse(rawBody);
-    if (event.event !== "payment.captured") {
-      return new Response(JSON.stringify({ ignored: true }), { status: 200 });
-    }
+    if (event.event !== "payment_link.paid") return Response.json({ ignored: true });
+    const link = event.payload?.payment_link?.entity;
+    const payment = event.payload?.payment?.entity;
+    const order = link?.notes || {};
+    if (!link?.id || !payment?.id || payment.status !== "captured") return new Response("Invalid captured payment payload", { status: 400 });
 
-    const payment = event.payload.payment.entity;
-    const notes = payment.notes || {};
-    const parts = (notes.booking_ref || "").split("|");
-
-    const bookingRef = parts[0] || `CP${Date.now()}`;
-    const userId = parts[1] || null;
-    const movieTitle = parts[2] || "C.O.D.E";
-    const theaterName = parts[3] || "SRV Theatre Malleshwaram";
-    const showDate = parts[4] || (notes.showtime || "").split(" ")[0] || "";
-    const showTime = parts[5] || (notes.showtime || "").split(" ").slice(1).join(" ") || "";
-    const seats = (parts[6] || notes.seat_numbers || "")
-      .split(",")
-      .map((s: string) => s.trim())
-      .filter(Boolean);
-
-    const supabaseAdmin = createClient(
-      Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
-    );
-
-    const perSeatPrice = Math.round(payment.amount / 100 / Math.max(seats.length, 1));
-
-    const rows = seats.map((seat: string) => ({
-      ...(userId ? { user_id: userId } : {}),
-      movie_title: movieTitle,
-      theater_name: theaterName,
-      show_date: showDate,
-      show_time: showTime,
-      seat,
-      price: perSeatPrice,
-      payment_id: payment.id,
-      booking_id: bookingRef,
-      status: "confirmed",
-    }));
-
-    if (rows.length > 0) {
-      const { error } = await supabaseAdmin.from("bookings").insert(rows);
-      if (error) throw error;
-    }
-
-    return new Response(JSON.stringify({ received: true }), {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (!supabaseUrl || !serviceRoleKey) throw new Error("Webhook database configuration is missing");
+    const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey);
+    const { error } = await supabaseAdmin.rpc("confirm_booking_payment", {
+      p_booking_id: order.booking_id,
+      p_payment_link_id: link.id,
+      p_payment_id: payment.id,
+      p_amount: payment.amount,
     });
-  } catch (err) {
-    return new Response(JSON.stringify({ error: err.message }), { status: 400 });
+    if (error) throw error;
+    return Response.json({ received: true });
+  } catch (error) {
+    console.error("Razorpay webhook failed", error);
+    return Response.json({ error: "Webhook processing failed" }, { status: 500 });
   }
 });
