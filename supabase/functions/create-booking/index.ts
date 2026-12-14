@@ -1,8 +1,12 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+const configuredAppOrigin = Deno.env.get("APP_ORIGIN")?.trim();
+const appOrigin = configuredAppOrigin && configuredAppOrigin !== "*"
+  ? configuredAppOrigin
+  : "https://cinepass-theta-three.vercel.app";
 const corsHeaders = {
-  "Access-Control-Allow-Origin": Deno.env.get("APP_ORIGIN") || "*",
+  "Access-Control-Allow-Origin": appOrigin,
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
@@ -10,6 +14,10 @@ const corsHeaders = {
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return Response.json({ error: "Method not allowed" }, { status: 405, headers: corsHeaders });
+  const requestOrigin = req.headers.get("Origin");
+  if (requestOrigin && requestOrigin !== appOrigin) return Response.json({ error: "Origin not allowed." }, { status: 403, headers: corsHeaders });
+  let reservationId: string | null = null;
+  let adminClient: ReturnType<typeof createClient> | null = null;
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
@@ -35,6 +43,7 @@ Deno.serve(async (req: Request) => {
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     if (!serviceRoleKey) return Response.json({ error: "Booking service is not configured." }, { status: 503, headers: corsHeaders });
     const admin = createClient(supabaseUrl, serviceRoleKey);
+    adminClient = admin;
     const bookingId = crypto.randomUUID();
     const { data: reservation, error: reserveError } = await admin.rpc("reserve_booking_seats_v2", {
       p_booking_id: bookingId,
@@ -50,6 +59,7 @@ Deno.serve(async (req: Request) => {
       const conflict = reserveError.message.includes("SEAT_UNAVAILABLE");
       return Response.json({ error: conflict ? "One or more selected seats are no longer available." : "Could not reserve seats." }, { status: conflict ? 409 : 500, headers: corsHeaders });
     }
+    reservationId = bookingId;
     const reservationPrice = Array.isArray(reservation) ? reservation[0] : reservation;
     const amount = Number(reservationPrice?.total_amount_paise);
     if (!Number.isSafeInteger(amount) || amount < 100) {
@@ -58,7 +68,6 @@ Deno.serve(async (req: Request) => {
       return Response.json({ error: "Ticket pricing is not configured correctly." }, { status: 500, headers: corsHeaders });
     }
 
-    const appOrigin = Deno.env.get("APP_ORIGIN") || req.headers.get("origin") || "https://cinepass.vercel.app";
     const response = await fetch("https://api.razorpay.com/v1/payment_links", {
       method: "POST",
       headers: {
@@ -95,12 +104,21 @@ Deno.serve(async (req: Request) => {
 
     const { error: linkError } = await admin.rpc("set_booking_payment_link", { p_booking_id: bookingId, p_payment_link_id: paymentLink.id });
     if (linkError) {
+      await fetch(`https://api.razorpay.com/v1/payment_links/${encodeURIComponent(paymentLink.id)}/cancel`, {
+        method: "POST",
+        headers: { Authorization: `Basic ${btoa(`${publicKey}:${secretKey}`)}` },
+      }).catch(() => {});
       await admin.rpc("release_booking_reservation", { p_booking_id: bookingId });
+      reservationId = null;
       console.error("Could not attach payment link to reservation", linkError);
       return Response.json({ error: "Could not prepare the reservation." }, { status: 500, headers: corsHeaders });
     }
+    reservationId = null;
     return Response.json({ shortUrl: paymentLink.short_url, bookingId }, { headers: corsHeaders });
   } catch (error) {
+    if (adminClient && reservationId) {
+      try { await adminClient.rpc("release_booking_reservation", { p_booking_id: reservationId }); } catch { /* best-effort release */ }
+    }
     console.error("Booking creation failed", error);
     return Response.json({ error: "Could not start booking." }, { status: 500, headers: corsHeaders });
   }

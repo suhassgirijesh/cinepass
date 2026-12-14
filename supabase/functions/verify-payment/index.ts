@@ -1,8 +1,12 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+const configuredAppOrigin = Deno.env.get("APP_ORIGIN")?.trim();
+const appOrigin = configuredAppOrigin && configuredAppOrigin !== "*"
+  ? configuredAppOrigin
+  : "https://cinepass-theta-three.vercel.app";
 const corsHeaders = {
-  "Access-Control-Allow-Origin": Deno.env.get("APP_ORIGIN") || "*",
+  "Access-Control-Allow-Origin": appOrigin,
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
@@ -13,6 +17,8 @@ const json = (body: Record<string, unknown>, status = 200) =>
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed." }, 405);
+  const requestOrigin = req.headers.get("Origin");
+  if (requestOrigin && requestOrigin !== appOrigin) return json({ error: "Origin not allowed." }, 403);
 
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL");
@@ -48,7 +54,7 @@ Deno.serve(async (req: Request) => {
       .eq("booking_id", bookingId)
       .eq("user_id", user.id);
     if (bookingError) throw bookingError;
-    if (!rows?.length) return json({ error: "Booking not found." }, 404);
+    if (!rows?.length) return json({ status: "released" });
     if (rows.every((row) => row.status === "confirmed")) return json({ status: "confirmed" });
 
     const paymentLinkId = rows[0].payment_link_id;
@@ -71,6 +77,11 @@ Deno.serve(async (req: Request) => {
       || paymentLink.currency !== "INR" || Number(paymentLink.amount) !== expectedAmount) {
       console.error("Payment link does not match booking", bookingId);
       return json({ error: "Payment details do not match this booking." }, 409);
+    }
+    if (paymentLink.status === "expired" || paymentLink.status === "cancelled") {
+      const { error: releaseError } = await admin.rpc("release_booking_reservation", { p_booking_id: bookingId });
+      if (releaseError) throw releaseError;
+      return json({ status: paymentLink.status });
     }
     if (paymentLink.status !== "paid" || Number(paymentLink.amount_paid) !== expectedAmount) {
       return json({ status: "pending" });

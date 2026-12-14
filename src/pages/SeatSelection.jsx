@@ -28,6 +28,9 @@ export default function SeatSelection({ user }) {
   const [pricePaise, setPricePaise] = useState(Math.round(Number(state?.price || 150) * 100));
   const [customerName, setCustomerName] = useState(user?.user_metadata?.full_name || "");
   const [showPayment, setShowPayment] = useState(false);
+  const [pendingCheckout, setPendingCheckout] = useState(null);
+  const [cancellingPrevious, setCancellingPrevious] = useState(false);
+  const [seatRefreshVersion, setSeatRefreshVersion] = useState(0);
 
   const movie = state?.movie;
   const theater = state?.theater;
@@ -70,7 +73,25 @@ export default function SeatSelection({ user }) {
     return () => {
       clearInterval(refreshTimer);
     };
-  }, [movie, theater, date, time]);
+  }, [movie, theater, date, time, seatRefreshVersion]);
+
+  useEffect(() => {
+    const syncPendingCheckout = () => {
+      try {
+        const pending = JSON.parse(localStorage.getItem("cinepass_pending_booking") || "null");
+        setPendingCheckout(typeof pending?.bookingId === "string" ? pending : null);
+      } catch {
+        setPendingCheckout(null);
+      }
+    };
+    syncPendingCheckout();
+    window.addEventListener("pageshow", syncPendingCheckout);
+    window.addEventListener("focus", syncPendingCheckout);
+    return () => {
+      window.removeEventListener("pageshow", syncPendingCheckout);
+      window.removeEventListener("focus", syncPendingCheckout);
+    };
+  }, []);
 
   if (!state) {
     return (
@@ -119,6 +140,31 @@ export default function SeatSelection({ user }) {
   };
 
   const handlePaymentStarted = () => setShowPayment(false);
+
+  const cancelPreviousCheckout = async () => {
+    if (!pendingCheckout?.bookingId || cancellingPrevious) return;
+    setCancellingPrevious(true);
+    const { data, error } = await supabase.functions.invoke("cancel-payment", {
+      body: { bookingId: pendingCheckout.bookingId },
+    });
+    setCancellingPrevious(false);
+    if (error) {
+      alert(error.message || "Could not cancel checkout. Seats remain held for safety.");
+      return;
+    }
+    if (data?.status === "paid") {
+      navigate("/bookings");
+      return;
+    }
+    try {
+      const current = JSON.parse(localStorage.getItem("cinepass_pending_booking") || "null");
+      if (current?.bookingId === pendingCheckout.bookingId) localStorage.removeItem("cinepass_pending_booking");
+    } catch {
+      localStorage.removeItem("cinepass_pending_booking");
+    }
+    setPendingCheckout(null);
+    setSeatRefreshVersion((version) => version + 1);
+  };
 
   const renderSeatButton = (rowLetter, col) => {
     const seatId = `${rowLetter}${col}`;
@@ -176,6 +222,16 @@ export default function SeatSelection({ user }) {
           </div>
         </div>
       </div>
+
+      {pendingCheckout && (
+        <div className="mx-auto mt-4 flex w-full max-w-5xl flex-col gap-3 border border-amber-500/30 bg-amber-950/30 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-amber-100">Your previous checkout may still be holding seats. Cancel it safely to release them, or manage the payment in My Tickets.</p>
+          <div className="flex shrink-0 flex-wrap gap-2">
+            <button type="button" onClick={() => navigate("/bookings")} className="min-h-10 border border-amber-500/40 px-3 text-xs font-semibold text-amber-100">My Tickets</button>
+            <button type="button" onClick={cancelPreviousCheckout} disabled={cancellingPrevious} className="min-h-10 bg-zinc-800 px-3 text-xs font-semibold text-white disabled:opacity-60">{cancellingPrevious ? "Cancelling…" : "Cancel & release seats"}</button>
+          </div>
+        </div>
+      )}
 
       {/* 86-Seat Auditorium Grid */}
       <div className="max-w-3xl mx-auto w-full px-4 py-10 flex flex-col items-center">

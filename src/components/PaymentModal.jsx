@@ -46,7 +46,7 @@ export default function PaymentModal({
       return;
     }
 
-    localStorage.setItem("cinepass_pending_booking", JSON.stringify({ bookingId: data.bookingId }));
+    localStorage.setItem("cinepass_pending_booking", JSON.stringify({ bookingId: data.bookingId, paymentUrl: data.shortUrl }));
     onPaymentStarted?.();
     window.location.assign(data.shortUrl);
   };
