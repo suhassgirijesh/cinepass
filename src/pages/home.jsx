@@ -82,7 +82,7 @@ export default function Home({ selectedCity }) {
                       onClick={() => isActive ? navigate(`/movie/${featuredMovie.id}`) : selectPoster(index)}
                       aria-label={isActive ? `View ${featuredMovie.title} showtimes` : `Bring poster ${index + 1} forward`}
                       aria-current={isActive ? "true" : undefined}
-                      className={`poster-card absolute left-1/2 top-1/2 flex w-fit -translate-x-1/2 -translate-y-1/2 items-center justify-center border border-white/15 bg-zinc-950 shadow-[0_18px_50px_rgba(0,0,0,0.65)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ff1736] ${distance === 2 ? "hidden sm:flex" : ""}`}
+                      className={`poster-card absolute left-1/2 top-1/2 flex w-fit items-center justify-center border border-white/15 bg-zinc-950 shadow-[0_18px_50px_rgba(0,0,0,0.65)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ff1736] ${distance === 2 ? "hidden sm:flex" : ""}`}
                       style={{
                         "--mobile-poster-offset": `${relative * 112}px`,
                         "--desktop-poster-offset": `${relative * 172}px`,
