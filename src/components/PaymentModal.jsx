@@ -2,6 +2,8 @@ import { useState } from "react";
 import { X, ShieldCheck, Ticket, Loader2 } from "lucide-react";
 import { supabase } from "../supabaseClient";
 
+const RAZORPAY_PAGE_URL = "https://rzp.io/rzp/tpUV7im";
+
 export default function PaymentModal({
   isOpen,
   onClose,
@@ -26,10 +28,10 @@ export default function PaymentModal({
   const convenienceFee = 0;
   const grandTotal = Number(baseAmount + convenienceFee).toFixed(2);
 
-  const handlePayUPay = async () => {
+  const handleRazorpayPagePay = async () => {
     setLoading(true);
 
-    // 1. Re-verify seats are still free in Supabase before redirecting to PayU
+    // 1. Re-verify seats are still free in Supabase before redirecting
     const { data: conflictRows, error: checkError } = await supabase
       .from("bookings")
       .select("seat")
@@ -56,10 +58,10 @@ export default function PaymentModal({
       return;
     }
 
-    // 2. Save pending booking details locally as a backup before PayU redirect
-    const txnid = `CP${Date.now()}`;
+    // 2. Save pending booking locally as a backup before Razorpay redirect
+    const bookingRef = `CP${Date.now()}`;
     const pendingBooking = {
-      txnid,
+      bookingRef,
       movieTitle,
       theaterName,
       date,
@@ -70,82 +72,23 @@ export default function PaymentModal({
       customerPhone,
     };
     localStorage.setItem(
-      "cinepass_pending_payu",
+      "cinepass_pending_razorpay",
       JSON.stringify(pendingBooking)
     );
 
-    const productinfo = `${movieTitle} - ${seats.join(",")}`;
-    const email = user?.email || "tickets@cinepass.in";
-    const udf1 = seats.join(",");
-    const udf2 = `${date}|${time}`;
-    const udf3 = `${movieTitle}|${theaterName}`;
-    const udf4 = user?.id || "";
+    // 3. Pre-fill Razorpay Payment Page input fields via URL query params
+    const encodedMeta = `${bookingRef}|${user?.id || ""}|${movieTitle}|${theaterName}|${date}|${time}|${seats.join(",")}`;
 
-    // 3. Request SHA-512 hash from Supabase Edge Function (payu-hash)
-    const { data: hashData, error: fnError } = await supabase.functions.invoke(
-      "payu-hash",
-      {
-        body: {
-          txnid,
-          amount: grandTotal,
-          productinfo,
-          firstname: customerName,
-          email,
-          udf1,
-          udf2,
-          udf3,
-          udf4,
-        },
-      }
-    );
-
-    if (fnError || !hashData?.hash) {
-      setLoading(false);
-      alert(
-        `Could not start PayU payment: ${fnError?.message || "Hash error"}`
-      );
-      return;
-    }
-
-    // 4. Build callback URL pointing to Supabase Edge Function (payu-callback)
-    const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-    const returnPage = `${window.location.origin}/bookings`;
-    const callbackUrl = `${supabaseUrl}/functions/v1/payu-callback?return_to=${encodeURIComponent(
-      returnPage
-    )}`;
-
-    const fields = {
-      key: hashData.key,
-      txnid,
-      amount: grandTotal,
-      productinfo,
-      firstname: customerName,
-      email,
-      phone: customerPhone,
-      udf1,
-      udf2,
-      udf3,
-      udf4,
-      surl: callbackUrl,
-      furl: callbackUrl,
-      hash: hashData.hash,
-    };
-
-    // 5. Submit POST form to PayU Live Checkout
-    const form = document.createElement("form");
-    form.method = "POST";
-    form.action = "https://secure.payu.in/_payment";
-
-    Object.entries(fields).forEach(([k, v]) => {
-      const input = document.createElement("input");
-      input.type = "hidden";
-      input.name = k;
-      input.value = String(v);
-      form.appendChild(input);
+    const params = new URLSearchParams({
+      amount: String(Math.round(Number(grandTotal))),
+      email: user?.email || "tickets@cinepass.in",
+      phone: customerPhone || "",
+      seat_numbers: seats.join(", "),
+      showtime: `${date} ${time}`,
+      booking_ref: encodedMeta,
     });
 
-    document.body.appendChild(form);
-    form.submit();
+    window.location.href = `${RAZORPAY_PAGE_URL}?${params.toString()}`;
   };
 
   return (
@@ -213,24 +156,24 @@ export default function PaymentModal({
         <button
           type="button"
           disabled={loading}
-          onClick={handlePayUPay}
+          onClick={handleRazorpayPagePay}
           className="w-full bg-[#DC1C24] hover:bg-[#EF232C] disabled:opacity-60 text-white font-bold py-3 rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-[#DC1C24]/25 transition cursor-pointer"
         >
           {loading ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin" />
-              Redirecting to PayU...
+              Redirecting to Razorpay...
             </>
           ) : (
             <>
               <ShieldCheck className="w-4 h-4" />
-              Pay ₹{grandTotal} via PayU
+              Pay ₹{grandTotal} via Razorpay
             </>
           )}
         </button>
 
         <p className="text-[11px] text-zinc-500 text-center mt-3">
-          Secured by PayU • UPI, Cards & NetBanking
+          Secured by Razorpay • UPI, Cards & NetBanking
         </p>
       </div>
     </div>
