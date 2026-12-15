@@ -1,5 +1,5 @@
-import { lazy, Suspense, useState, useEffect } from "react";
-import { Routes, Route } from "react-router-dom";
+import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef } from "react";
+import { Routes, Route, useLocation, useNavigationType } from "react-router-dom";
 import { supabase } from "./supabaseClient";
 import Navbar from "./components/navbar";
 
@@ -8,6 +8,30 @@ const MovieDetails = lazy(() => import("./pages/Moviedetails"));
 const SeatSelection = lazy(() => import("./pages/SeatSelection"));
 const MyBookings = lazy(() => import("./pages/MyBookings"));
 const AdminDashboard = lazy(() => import("./pages/AdminDashboard"));
+
+function RouteScrollManager() {
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const scrollPositions = useRef(new Map());
+  const currentLocationKey = useRef(location.key);
+
+  useLayoutEffect(() => {
+    scrollPositions.current.set(currentLocationKey.current, window.scrollY);
+    currentLocationKey.current = location.key;
+
+    if (location.hash) {
+      document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
+      return;
+    }
+
+    const scrollY = navigationType === "POP"
+      ? scrollPositions.current.get(location.key) || 0
+      : 0;
+    window.scrollTo(0, scrollY);
+  }, [location.hash, location.key, navigationType]);
+
+  return null;
+}
 
 export default function App() {
   const [selectedCity, setSelectedCity] = useState("Bengaluru");
@@ -98,6 +122,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#0B0B0D] text-white selection:bg-[#DC1C24] selection:text-white">
+      <RouteScrollManager />
       <Navbar
         selectedCity={selectedCity}
         setSelectedCity={setSelectedCity}
