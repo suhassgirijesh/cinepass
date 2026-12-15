@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+:root {
+  color-scheme: dark;
+  --cinepass-neon-red: #ff2948;
+  --cinepass-neon-glow: rgb(255 23 54 / 0.48);
+}
+
 html {
   scroll-behavior: smooth;
 }
@@ -7,6 +13,19 @@ html {
 body {
   min-width: 320px;
   overflow-x: hidden;
+}
+
+/* Keep the existing palette, adding a controlled neon edge to red accents. */
+[class*="text-[#EF232C]"],
+[class*="text-[#DC1C24]"],
+[class*="text-[#ff233d]"],
+[class*="text-[#ff5368]"] {
+  text-shadow: 0 0 7px rgb(255 23 54 / 0.38), 0 0 18px rgb(255 23 54 / 0.2);
+}
+
+[class*="bg-[#DC1C24]"]:not(:disabled),
+[class*="bg-[#ff1736]"]:not(:disabled) {
+  box-shadow: 0 0 12px rgb(255 23 54 / 0.32), 0 0 28px rgb(255 23 54 / 0.14);
 }
 
 .poster-card {
