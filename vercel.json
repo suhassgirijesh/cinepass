@@ -1,4 +1,9 @@
 {
+  "crons": [
+    { "path": "/api/keep-supabase-awake-morning", "schedule": "0 2 * * *" },
+    { "path": "/api/keep-supabase-awake-afternoon", "schedule": "0 10 * * *" },
+    { "path": "/api/keep-supabase-awake-evening", "schedule": "0 18 * * *" }
+  ],
   "rewrites": [
     { "source": "/(.*)", "destination": "/index.html" }
   ]
