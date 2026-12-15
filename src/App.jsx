@@ -148,6 +148,9 @@ export default function App() {
           <Route path="/admin" element={authReady ? <AdminDashboard user={user} /> : <div className="min-h-screen bg-black" />} />
         </Routes>
       </Suspense>
+      <footer className="border-t border-white/5 px-5 py-5 text-center text-[10px] tracking-[0.2em] text-zinc-600">
+        CREATED BY EDITH
+      </footer>
     </div>
   );
 }
