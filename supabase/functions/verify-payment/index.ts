@@ -1,21 +1,72 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const appOrigin = "https://cinepass-code.vercel.app";
-const corsHeaders = {
-  "Access-Control-Allow-Origin": appOrigin,
+const appOrigin = "https://cinepass.shop";
+const allowedOrigins = new Set([appOrigin, "https://www.cinepass.shop", "https://cinepass-code.vercel.app"]);
+function getCorsHeaders(origin: string | null) {
+  return {
+  "Access-Control-Allow-Origin": origin && allowedOrigins.has(origin) ? origin : appOrigin,
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Vary": "Origin",
 };
-
-const json = (body: Record<string, unknown>, status = 200) =>
-  Response.json(body, { status, headers: corsHeaders });
+}
 
 Deno.serve(async (req: Request) => {
+  const requestOrigin = req.headers.get("Origin");
+  const corsHeaders = getCorsHeaders(requestOrigin);
+  const json = (body: Record<string, unknown>, status = 200) =>
+    Response.json(body, { status, headers: corsHeaders });
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? "").replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[character]!);
+}
+
+async function sendBookingConfirmation(rows: any[], bookingId: string) {
+  const apiKey = Deno.env.get("RESEND_API_KEY");
+  if (!apiKey) {
+    console.warn("RESEND_API_KEY is not configured; booking email was skipped", bookingId);
+    return;
+  }
+  const recipient = rows[0]?.customer_email;
+  if (!recipient || rows.some((row) => row.customer_email !== recipient)) {
+    throw new Error("Confirmed booking has no consistent customer email");
+  }
+
+  const first = rows[0];
+  const seatLabels = rows.map((row) => String(row.seat));
+  const total = rows.reduce((sum, row) => sum + Number(row.price || 0), 0);
+  const ticketUrl = `https://cinepass.shop/bookings?booking_id=${encodeURIComponent(bookingId)}`;
+  const from = Deno.env.get("RESEND_FROM_EMAIL") || "CinePass Tickets <tickets@cinepass.shop>";
+  const html = `<!doctype html><html><body style="margin:0;background:#090909;color:#f4f4f5;font-family:Arial,sans-serif;padding:32px 16px"><main style="max-width:560px;margin:auto;border:1px solid #27272a;border-radius:16px;background:#111;padding:28px"><p style="color:#ef233c;font-weight:bold;letter-spacing:3px">CINEPASS</p><h1 style="font-size:24px">Your booking is confirmed</h1><p>Hi ${escapeHtml(first.customer_name || "Moviegoer")}, your payment was received and your M-Ticket is ready.</p><div style="background:#090909;border:1px solid #27272a;border-radius:12px;padding:18px;line-height:1.8"><strong>${escapeHtml(first.movie_title)}</strong><br>${escapeHtml(first.theater_name)}<br>${escapeHtml(first.show_date)} · ${escapeHtml(first.show_time)}<br>Seats: <strong>${escapeHtml(seatLabels.join(", "))}</strong><br>Total paid: <strong>₹${total.toFixed(2)}</strong><br><span style="color:#a1a1aa;font-size:12px">Booking ID: ${escapeHtml(bookingId)}</span></div><p style="margin:24px 0"><a href="${ticketUrl}" style="display:inline-block;background:#ef233c;color:#fff;text-decoration:none;padding:13px 18px;border-radius:8px;font-weight:bold">Open My M-Tickets</a></p><p style="color:#a1a1aa;font-size:13px">Sign in with the same Google account used to book. Your seat QR codes are available in My M-Tickets; show each QR at entry.</p></main></body></html>`;
+  const response = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      "Idempotency-Key": `cinepass-ticket-${bookingId}`,
+    },
+    body: JSON.stringify({
+      from,
+      to: [recipient],
+      subject: `CinePass ticket confirmed: ${first.movie_title}`,
+      html,
+      text: `Your CinePass booking is confirmed. ${first.movie_title} at ${first.theater_name}, ${first.show_date} ${first.show_time}. Seats: ${seatLabels.join(", ")}. Total paid: ₹${total.toFixed(2)}. Open your M-Tickets: ${ticketUrl} (sign in with the same Google account). Booking ID: ${bookingId}`,
+    }),
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    console.error("Resend rejected the booking confirmation", response.status, detail.slice(0, 1000));
+    throw new Error(`Resend request failed with status ${response.status}`);
+  }
+  const result = await response.json();
+  console.info("Booking confirmation email accepted by Resend", { bookingId, emailId: result.id });
+}
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed." }, 405);
-  const requestOrigin = req.headers.get("Origin");
-  if (requestOrigin && requestOrigin !== appOrigin) return json({ error: "Origin not allowed." }, 403);
+  if (requestOrigin && !allowedOrigins.has(requestOrigin)) return json({ error: "Origin not allowed." }, 403);
 
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL");
@@ -47,12 +98,16 @@ Deno.serve(async (req: Request) => {
     const admin = createClient(supabaseUrl, serviceRoleKey);
     const { data: rows, error: bookingError } = await admin
       .from("bookings")
-      .select("booking_id,user_id,status,payment_link_id,price")
+      .select("booking_id,user_id,status,payment_link_id,price,customer_email,customer_name,movie_title,theater_name,show_date,show_time,seat")
       .eq("booking_id", bookingId)
       .eq("user_id", user.id);
     if (bookingError) throw bookingError;
     if (!rows?.length) return json({ status: "released" });
-    if (rows.every((row) => row.status === "confirmed")) return json({ status: "confirmed" });
+    if (rows.every((row) => row.status === "confirmed")) {
+      try { await sendBookingConfirmation(rows, bookingId); }
+      catch (emailError) { console.error("Booking email delivery failed; a later verification can retry", emailError); }
+      return json({ status: "confirmed" });
+    }
 
     const paymentLinkId = rows[0].payment_link_id;
     if (!paymentLinkId || rows.some((row) => row.payment_link_id !== paymentLinkId)) {
@@ -108,6 +163,8 @@ Deno.serve(async (req: Request) => {
       console.error("Verified payment could not confirm booking", JSON.stringify({ bookingId, code: confirmError.code, message: confirmError.message }));
       return json({ error: "Payment was verified, but ticket confirmation needs attention." }, 409);
     }
+    try { await sendBookingConfirmation(rows, bookingId); }
+    catch (emailError) { console.error("Booking email delivery failed; a later verification can retry", emailError); }
     return json({ status: "confirmed" });
   } catch (error) {
     console.error("Payment verification failed", error);

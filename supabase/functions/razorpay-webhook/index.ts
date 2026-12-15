@@ -1,6 +1,71 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+const ticketPageUrl = "https://cinepass.shop/bookings";
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? "").replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[character]!);
+}
+
+async function sendBookingConfirmation(supabaseAdmin: ReturnType<typeof createClient>, bookingId: string) {
+  const apiKey = Deno.env.get("RESEND_API_KEY");
+  if (!apiKey) {
+    console.warn("RESEND_API_KEY is not configured; booking email was skipped", bookingId);
+    return;
+  }
+
+  const { data: seats, error } = await supabaseAdmin.from("bookings")
+    .select("booking_id,customer_email,customer_name,movie_title,theater_name,show_date,show_time,seat,price")
+    .eq("booking_id", bookingId)
+    .eq("status", "confirmed")
+    .order("seat");
+  if (error) throw error;
+  if (!seats?.length) throw new Error("Confirmed booking rows not found for email");
+
+  const recipient = seats[0].customer_email;
+  if (!recipient || seats.some((seat) => seat.customer_email !== recipient)) {
+    throw new Error("Confirmed booking has no consistent customer email");
+  }
+
+  const first = seats[0];
+  const seatLabels = seats.map((seat) => String(seat.seat));
+  const total = seats.reduce((sum, seat) => sum + Number(seat.price || 0), 0);
+  const from = Deno.env.get("RESEND_FROM_EMAIL") || "CinePass Tickets <tickets@cinepass.shop>";
+  const safeName = escapeHtml(first.customer_name || "Moviegoer");
+  const safeTitle = escapeHtml(first.movie_title);
+  const safeTheater = escapeHtml(first.theater_name);
+  const safeDate = escapeHtml(first.show_date);
+  const safeTime = escapeHtml(first.show_time);
+  const safeSeats = escapeHtml(seatLabels.join(", "));
+  const safeBookingId = escapeHtml(bookingId);
+  const html = `<!doctype html><html><body style="margin:0;background:#090909;color:#f4f4f5;font-family:Arial,sans-serif;padding:32px 16px"><main style="max-width:560px;margin:auto;border:1px solid #27272a;border-radius:16px;background:#111;padding:28px"><p style="color:#ef233c;font-weight:bold;letter-spacing:3px">CINEPASS</p><h1 style="font-size:24px">Your booking is confirmed</h1><p>Hi ${safeName}, your payment was received and your M-Ticket is ready.</p><div style="background:#090909;border:1px solid #27272a;border-radius:12px;padding:18px;line-height:1.8"><strong>${safeTitle}</strong><br>${safeTheater}<br>${safeDate} · ${safeTime}<br>Seats: <strong>${safeSeats}</strong><br>Total paid: <strong>₹${total.toFixed(2)}</strong><br><span style="color:#a1a1aa;font-size:12px">Booking ID: ${safeBookingId}</span></div><p style="margin:24px 0"><a href="${ticketPageUrl}" style="display:inline-block;background:#ef233c;color:#fff;text-decoration:none;padding:13px 18px;border-radius:8px;font-weight:bold">Open My M-Tickets</a></p><p style="color:#a1a1aa;font-size:13px">Sign in with the same Google account used to book. Your individual seat QR codes are available in My M-Tickets; show each QR at entry.</p></main></body></html>`;
+
+  const response = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      "Idempotency-Key": `cinepass-ticket-${bookingId}`,
+    },
+    body: JSON.stringify({
+      from,
+      to: [recipient],
+      subject: `CinePass ticket confirmed: ${first.movie_title}`,
+      html,
+      text: `Your CinePass booking is confirmed. ${first.movie_title} at ${first.theater_name}, ${first.show_date} ${first.show_time}. Seats: ${seatLabels.join(", ")}. Total paid: ₹${total.toFixed(2)}. Open your M-Tickets: ${ticketPageUrl} (sign in with the same Google account). Booking ID: ${bookingId}`,
+    }),
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    console.error("Resend rejected the booking confirmation", response.status, detail.slice(0, 1000));
+    throw new Error(`Resend request failed with status ${response.status}`);
+  }
+  const result = await response.json();
+  console.info("Booking confirmation email accepted by Resend", { bookingId, emailId: result.id });
+}
+
 async function verifySignature(body: string, signature: string, secret: string) {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const result = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body)));
@@ -65,6 +130,7 @@ Deno.serve(async (req: Request) => {
       p_amount: payment.amount,
     });
     if (error) throw error;
+    await sendBookingConfirmation(supabaseAdmin, order.booking_id);
     return Response.json({ received: true });
   } catch (error) {
     console.error("Razorpay webhook failed", error);

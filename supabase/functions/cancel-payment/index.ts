@@ -1,20 +1,25 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const appOrigin = "https://cinepass-code.vercel.app";
-const corsHeaders = {
-  "Access-Control-Allow-Origin": appOrigin,
+const appOrigin = "https://cinepass.shop";
+const allowedOrigins = new Set([appOrigin, "https://www.cinepass.shop", "https://cinepass-code.vercel.app"]);
+function getCorsHeaders(origin: string | null) {
+  return {
+  "Access-Control-Allow-Origin": origin && allowedOrigins.has(origin) ? origin : appOrigin,
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Vary": "Origin",
 };
-const json = (body: Record<string, unknown>, status = 200) =>
-  Response.json(body, { status, headers: corsHeaders });
+}
 
 Deno.serve(async (req: Request) => {
+  const requestOrigin = req.headers.get("Origin");
+  const corsHeaders = getCorsHeaders(requestOrigin);
+  const json = (body: Record<string, unknown>, status = 200) =>
+    Response.json(body, { status, headers: corsHeaders });
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed." }, 405);
-  const requestOrigin = req.headers.get("Origin");
-  if (requestOrigin && requestOrigin !== appOrigin) return json({ error: "Origin not allowed." }, 403);
+  if (requestOrigin && !allowedOrigins.has(requestOrigin)) return json({ error: "Origin not allowed." }, 403);
 
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL");

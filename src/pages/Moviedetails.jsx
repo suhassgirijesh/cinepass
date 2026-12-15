@@ -28,13 +28,42 @@ export default function MovieDetails({ selectedCity }) {
 
   useEffect(() => {
     let active = true;
-    supabase.from("ticket_pricing").select("price_paise").eq("singleton", true).maybeSingle()
-      .then(({ data }) => {
-        if (active && data && Number.isSafeInteger(Number(data.price_paise))) {
+    let fetching = false;
+
+    const fetchTicketPrice = async () => {
+      if (!active || fetching || document.visibilityState === "hidden") return;
+      fetching = true;
+      try {
+        const { data, error } = await supabase
+          .from("ticket_pricing")
+          .select("price_paise")
+          .eq("singleton", true)
+          .maybeSingle();
+        if (active && !error && data && Number.isSafeInteger(Number(data.price_paise))) {
           setTicketPrice(Number(data.price_paise) / 100);
         }
-      });
-    return () => { active = false; };
+      } catch (error) {
+        console.error("Could not refresh ticket price", error);
+      } finally {
+        fetching = false;
+      }
+    };
+
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") fetchTicketPrice();
+    };
+
+    fetchTicketPrice();
+    const priceRefreshTimer = window.setInterval(fetchTicketPrice, 15000);
+    window.addEventListener("focus", fetchTicketPrice);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+
+    return () => {
+      active = false;
+      window.clearInterval(priceRefreshTimer);
+      window.removeEventListener("focus", fetchTicketPrice);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
   }, []);
 
   const cityTheaters = THEATERS.filter(
