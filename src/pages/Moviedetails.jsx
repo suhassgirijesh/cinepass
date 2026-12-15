@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { MOVIES, SHOW_DATES, THEATERS } from "../data/mockdata";
 import { supabase } from "../supabaseClient";
+import { formatShowDate, formatShowTime, formatScheduleTime, showBookingStatus } from "../utils/showSchedule";
 
 export default function MovieDetails({ selectedCity }) {
   const { id } = useParams();
@@ -25,6 +26,24 @@ export default function MovieDetails({ selectedCity }) {
   const [isTeaserOpen, setIsTeaserOpen] = useState(false);
   const [activeMapTheater, setActiveMapTheater] = useState(null);
   const [ticketPrice, setTicketPrice] = useState(THEATERS[0]?.price || 150);
+  const [showSchedule, setShowSchedule] = useState([]);
+  const [scheduleNow, setScheduleNow] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    const fetchSchedule = async () => {
+      const { data, error } = await supabase.from("shows").select("*").eq("movie_title", movie.title).eq("is_active", true).order("show_date").order("show_time");
+      if (!error && active) setShowSchedule(data || []);
+    };
+    fetchSchedule();
+    const timer = window.setInterval(fetchSchedule, 30000);
+    const clock = window.setInterval(() => setScheduleNow(Date.now()), 15000);
+    const clockStart = window.setTimeout(() => setScheduleNow(Date.now()), 0);
+    return () => { active = false; window.clearInterval(timer); window.clearInterval(clock); window.clearTimeout(clockStart); };
+  }, [movie.title]);
+
+  const showDates = [...new Set(showSchedule.map((show) => show.show_date))].sort();
+  const effectiveSelectedDate = showDates.includes(selectedDate) ? selectedDate : showDates[0] || selectedDate;
 
   useEffect(() => {
     let active = true;
@@ -69,16 +88,26 @@ export default function MovieDetails({ selectedCity }) {
   const cityTheaters = THEATERS.filter(
     (t) => !selectedCity || t.city.toLowerCase() === selectedCity.toLowerCase()
   );
-  const theatersToShow = cityTheaters.length > 0 ? cityTheaters : THEATERS;
+  const availableTheaters = cityTheaters.length > 0 ? cityTheaters : THEATERS;
+  const theatersToShow = [...new Set(showSchedule.filter((show) => show.show_date === effectiveSelectedDate).map((show) => show.theater_name))]
+    .map((name) => ({
+      ...(availableTheaters.find((theater) => theater.name === name) || { name, location: name }),
+      shows: showSchedule.filter((show) => show.show_date === effectiveSelectedDate && show.theater_name === name),
+    }));
 
-  const handleSelectTime = (theater, showtime) => {
+  const handleSelectTime = (theater, show) => {
+    if (showBookingStatus(show) !== "open") return;
     navigate(`/seats/${movie.id}`, {
       state: {
         movie,
         theater,
-        time: showtime,
-        date: selectedDate,
+        time: show.show_time,
+        date: show.show_date,
         price: ticketPrice,
+        showId: show.id,
+        bookingOpensAt: show.booking_opens_at,
+        bookingClosesAt: show.booking_closes_at,
+        showFormat: show.format,
       },
     });
   };
@@ -277,20 +306,20 @@ export default function MovieDetails({ selectedCity }) {
 
             {/* Date Pills */}
             <div className="flex flex-wrap items-center gap-2">
-              {SHOW_DATES.map((d) => {
-                const isActive = selectedDate === d.id;
+              {showDates.map((showDate) => {
+                const isActive = effectiveSelectedDate === showDate;
                 return (
                   <button
-                    key={d.id}
+                    key={showDate}
                     type="button"
-                    onClick={() => setSelectedDate(d.id)}
+                    onClick={() => setSelectedDate(showDate)}
                     className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold border transition cursor-pointer ${
                       isActive
                         ? "bg-[#DC1C24] border-[#DC1C24] text-white shadow-lg shadow-[#DC1C24]/30"
                         : "bg-zinc-950 border-white/15 text-zinc-300 hover:border-[#DC1C24]/50"
                     }`}
                   >
-                    {d.label}
+                    {formatShowDate(showDate)}
                   </button>
                 );
               })}
@@ -299,6 +328,7 @@ export default function MovieDetails({ selectedCity }) {
 
           {/* Theater Cards */}
           <div className="space-y-4">
+            {!showSchedule.length && <p className="border border-white/10 bg-zinc-950 p-5 text-sm text-zinc-400">No showtimes are currently listed. Please check back later.</p>}
             {theatersToShow.map((theater) => (
               <div
                 key={theater.id}
@@ -346,21 +376,23 @@ export default function MovieDetails({ selectedCity }) {
 
                 {/* Showtime Buttons */}
                 <div className="flex flex-wrap items-center gap-3">
-                  {(theater.timings || []).map((time) => (
-                    <button
-                      key={time}
+                  {theater.shows.map((show) => {
+                    const bookingStatus = showBookingStatus(show, scheduleNow || undefined);
+                    return <button
+                      key={show.id}
                       type="button"
-                      onClick={() => handleSelectTime(theater, time)}
-                      className="group px-5 py-3 rounded-xl bg-black hover:bg-[#DC1C24] border border-[#DC1C24]/60 text-white transition text-center cursor-pointer shadow-md"
+                      disabled={bookingStatus !== "open"}
+                      onClick={() => handleSelectTime(theater, show)}
+                      className="group px-5 py-3 rounded-xl bg-black hover:bg-[#DC1C24] border border-[#DC1C24]/60 text-white transition text-center cursor-pointer shadow-md disabled:cursor-not-allowed disabled:border-zinc-800 disabled:text-zinc-500 disabled:shadow-none disabled:hover:bg-black"
                     >
-                      <span className="block text-sm font-extrabold tracking-wide text-emerald-400 group-hover:text-white">
-                        {time}
+                      <span className={`block text-sm font-extrabold tracking-wide ${bookingStatus === "open" ? "text-emerald-400 group-hover:text-white" : "text-zinc-500"}`}>
+                        {formatShowTime(show.show_time)}
                       </span>
                       <span className="block text-[10px] uppercase tracking-wider text-zinc-400 group-hover:text-white/90 mt-0.5">
-                        2D • ₹{ticketPrice}
+                        {bookingStatus === "open" ? `${show.format} • ₹${ticketPrice}` : bookingStatus === "upcoming" ? `Bookings open ${formatScheduleTime(show.booking_opens_at, true)}` : "Bookings closed"}
                       </span>
-                    </button>
-                  ))}
+                    </button>;
+                  })}
                 </div>
               </div>
             ))}

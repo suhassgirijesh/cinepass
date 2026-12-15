@@ -33,8 +33,8 @@ Deno.serve(async (req: Request) => {
       return Response.json({ error: "Sign in with Google to book." }, { status: 403, headers: corsHeaders });
     }
 
-    const { movieTitle, theaterName, showDate, showTime, seats, customerName } = await req.json();
-    if (typeof movieTitle !== "string" || movieTitle.length > 160 || typeof theaterName !== "string" || theaterName.length > 160 || typeof customerName !== "string" || !customerName.trim() || customerName.length > 120 || typeof showDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(showDate) || typeof showTime !== "string" || showTime.length > 40 || !Array.isArray(seats) || seats.length < 1 || seats.length > 10 || seats.some((seat) => typeof seat !== "string" || !/^[A-H](?:[1-9]|1[0-2])$/.test(seat)) || new Set(seats).size !== seats.length) {
+    const { movieTitle, theaterName, showDate, showTime, showId, seats, customerName } = await req.json();
+    if (typeof movieTitle !== "string" || movieTitle.length > 160 || typeof theaterName !== "string" || theaterName.length > 160 || typeof customerName !== "string" || !customerName.trim() || customerName.length > 120 || typeof showDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(showDate) || typeof showTime !== "string" || showTime.length > 40 || typeof showId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(showId) || !Array.isArray(seats) || seats.length < 1 || seats.length > 10 || seats.some((seat) => typeof seat !== "string" || !/^[A-H](?:[1-9]|1[0-2])$/.test(seat)) || new Set(seats).size !== seats.length) {
       return Response.json({ error: "Invalid booking details." }, { status: 400, headers: corsHeaders });
     }
 
@@ -46,6 +46,27 @@ Deno.serve(async (req: Request) => {
     if (!serviceRoleKey) return Response.json({ error: "Booking service is not configured." }, { status: 503, headers: corsHeaders });
     const admin = createClient(supabaseUrl, serviceRoleKey);
     adminClient = admin;
+    const { data: show, error: showError } = await admin.from("shows")
+      .select("id,booking_opens_at,booking_closes_at")
+      .eq("id", showId)
+      .eq("movie_title", movieTitle)
+      .eq("theater_name", theaterName)
+      .eq("show_date", showDate)
+      .eq("show_time", showTime)
+      .eq("is_active", true)
+      .maybeSingle();
+    if (showError) {
+      console.error("Could not verify show schedule", showError);
+      return Response.json({ error: "Could not verify this show. Please try again." }, { status: 500, headers: corsHeaders });
+    }
+    if (!show) return Response.json({ error: "This show is no longer available for booking." }, { status: 409, headers: corsHeaders });
+    const now = Date.now();
+    if (show.booking_opens_at && now < new Date(show.booking_opens_at).getTime()) {
+      return Response.json({ error: "Bookings for this show have not opened yet." }, { status: 409, headers: corsHeaders });
+    }
+    if (show.booking_closes_at && now >= new Date(show.booking_closes_at).getTime()) {
+      return Response.json({ error: "Bookings for this show are closed." }, { status: 409, headers: corsHeaders });
+    }
     const bookingId = crypto.randomUUID();
     const { data: reservation, error: reserveError } = await admin.rpc("reserve_booking_seats_v2", {
       p_booking_id: bookingId,

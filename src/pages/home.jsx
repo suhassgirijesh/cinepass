@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, ArrowRight, ArrowUpRight, CalendarDays, Clock3, MapPin, Ticket } from "lucide-react";
-import { MOVIES, SHOW_DATES, THEATERS } from "../data/mockdata";
+import { MOVIES, THEATERS } from "../data/mockdata";
+import { supabase } from "../supabaseClient";
+import { formatShowDateLong, formatShowTime } from "../utils/showSchedule";
 
 export default function Home({ selectedCity }) {
   const navigate = useNavigate();
@@ -10,11 +12,25 @@ export default function Home({ selectedCity }) {
     ? featuredMovie.gallery
     : featuredMovie?.poster ? [featuredMovie.poster] : [], [featuredMovie]);
   const [activePoster, setActivePoster] = useState(0);
+  const [showSchedule, setShowSchedule] = useState([]);
   const activePosterRef = useRef(0);
   const theater = THEATERS.find(
     (item) => !selectedCity || item.city.toLowerCase() === selectedCity.toLowerCase()
   ) || THEATERS[0];
-  const showDate = SHOW_DATES[0];
+  const showDate = showSchedule[0];
+  const theaterTimes = showSchedule.filter((show) => show.theater_name === theater?.name && show.show_date === showDate?.show_date).map((show) => formatShowTime(show.show_time));
+
+  useEffect(() => {
+    if (!featuredMovie) return undefined;
+    let active = true;
+    const fetchSchedule = async () => {
+      const { data, error } = await supabase.from("shows").select("show_date,theater_name,show_time").eq("movie_title", featuredMovie.title).eq("is_active", true).order("show_date").order("show_time");
+      if (!error && active) setShowSchedule(data || []);
+    };
+    fetchSchedule();
+    const timer = window.setInterval(fetchSchedule, 30000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [featuredMovie]);
 
   const selectPoster = useCallback((index) => {
     const current = activePosterRef.current;
@@ -53,7 +69,7 @@ export default function Home({ selectedCity }) {
               </p>
               <p className="mt-6 max-w-lg text-base leading-7 text-zinc-400 sm:text-lg sm:leading-8">{featuredMovie.synopsis}</p>
               <div className="mt-7 flex flex-wrap items-center gap-x-7 gap-y-4 text-sm text-zinc-400">
-                <span className="inline-flex items-center gap-2"><CalendarDays className="h-4 w-4 text-[#ff233d]" />{showDate?.fullDate || featuredMovie.releaseDate}</span>
+                <span className="inline-flex items-center gap-2"><CalendarDays className="h-4 w-4 text-[#ff233d]" />{showDate ? formatShowDateLong(showDate.show_date) : featuredMovie.releaseDate}</span>
                 {theater && <span className="inline-flex items-center gap-2"><MapPin className="h-4 w-4 text-[#ff233d]" />{theater.name}</span>}
               </div>
               <button type="button" onClick={() => navigate(`/movie/${featuredMovie.id}`)} className="mt-9 inline-flex items-center gap-3 bg-[#ff1736] px-6 py-3.5 text-sm font-bold text-white transition hover:bg-[#d90024] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#ff5368]">
@@ -131,7 +147,7 @@ export default function Home({ selectedCity }) {
         ) : <p className="py-10 text-sm text-zinc-400">No films are listed yet.</p>}
       </section>
 
-      {theater && <section className="mx-auto max-w-7xl px-5 pb-12 sm:px-8 sm:pb-16 lg:px-10"><div className="grid gap-6 border-y border-white/10 py-7 sm:grid-cols-[0.8fr_1.2fr] sm:items-center sm:gap-12"><div><p className="text-[10px] font-semibold uppercase tracking-[0.24em] text-[#ff233d]">Plan your visit</p><h2 className="mt-3 text-3xl font-bold sm:text-4xl">A seat for the story.</h2></div><div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between"><div className="space-y-2 text-sm text-zinc-400"><p className="flex items-center gap-2 text-white"><MapPin className="h-4 w-4 text-[#ff233d]" />{theater.name}</p><p className="pl-6">{theater.location}</p>{theater.timings?.length > 0 && <p className="flex items-center gap-2"><Clock3 className="h-4 w-4 text-[#ff233d]" />{theater.timings.join(" · ")}</p>}</div>{featuredMovie && <button type="button" onClick={() => navigate(`/movie/${featuredMovie.id}`)} className="inline-flex shrink-0 items-center gap-2 border border-white/20 px-5 py-3 text-sm text-white transition hover:border-[#ff1736] hover:text-[#ff5368]">See showtimes <ArrowUpRight className="h-4 w-4" /></button>}</div></div></section>}
+      {theater && <section className="mx-auto max-w-7xl px-5 pb-12 sm:px-8 sm:pb-16 lg:px-10"><div className="grid gap-6 border-y border-white/10 py-7 sm:grid-cols-[0.8fr_1.2fr] sm:items-center sm:gap-12"><div><p className="text-[10px] font-semibold uppercase tracking-[0.24em] text-[#ff233d]">Plan your visit</p><h2 className="mt-3 text-3xl font-bold sm:text-4xl">A seat for the story.</h2></div><div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between"><div className="space-y-2 text-sm text-zinc-400"><p className="flex items-center gap-2 text-white"><MapPin className="h-4 w-4 text-[#ff233d]" />{theater.name}</p><p className="pl-6">{theater.location}</p>{theaterTimes.length > 0 && <p className="flex items-center gap-2"><Clock3 className="h-4 w-4 text-[#ff233d]" />{theaterTimes.join(" · ")}</p>}</div>{featuredMovie && <button type="button" onClick={() => navigate(`/movie/${featuredMovie.id}`)} className="inline-flex shrink-0 items-center gap-2 border border-white/20 px-5 py-3 text-sm text-white transition hover:border-[#ff1736] hover:text-[#ff5368]">See showtimes <ArrowUpRight className="h-4 w-4" /></button>}</div></div></section>}
       <footer className="mx-auto max-w-7xl px-5 pb-10 text-xs text-zinc-600 sm:px-8 lg:px-10">Cinepass <span className="mx-2">·</span>{selectedCity || theater?.city || "Bengaluru"}</footer>
     </main>
   );

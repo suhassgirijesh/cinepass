@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import { supabase } from "../supabaseClient";
 import PaymentModal from "../components/PaymentModal";
-import { SHOW_DATES } from "../data/mockdata";
+import { formatShowDateLong, formatScheduleTime, showBookingStatus } from "../utils/showSchedule";
 
 // Exact 86-seater layout for SRV Theatre, Malleshwaram (8 rows: A-H)
 // Front 3 rows (A-C): 12 seats each = 36 seats
@@ -30,14 +30,41 @@ export default function SeatSelection({ user }) {
   const [showPayment, setShowPayment] = useState(false);
   const [pendingCheckout, setPendingCheckout] = useState(null);
   const [seatRefreshVersion, setSeatRefreshVersion] = useState(0);
+  const [currentShow, setCurrentShow] = useState(null);
+  const [scheduleMissing, setScheduleMissing] = useState(false);
+  const [scheduleNow, setScheduleNow] = useState(0);
 
   const movie = state?.movie;
   const theater = state?.theater;
   const time = state?.time;
   const date = state?.date;
-  const dateLabel = SHOW_DATES.find((showDate) => showDate.id === date)?.fullDate || date;
+  const dateLabel = formatShowDateLong(date) || date;
+  const activeShow = currentShow || (state?.showId ? {
+    id: state.showId,
+    is_active: !scheduleMissing,
+    booking_opens_at: state.bookingOpensAt,
+    booking_closes_at: state.bookingClosesAt,
+  } : null);
+  const bookingStatus = showBookingStatus(activeShow, scheduleNow || undefined);
+  const canBook = Boolean(state?.showId) && bookingStatus === "open";
 
   const effectivePrice = pricePaise / 100;
+
+  useEffect(() => {
+    if (!state?.showId) return undefined;
+    let active = true;
+    const fetchShow = async () => {
+      const { data, error } = await supabase.from("shows").select("id,is_active,booking_opens_at,booking_closes_at").eq("id", state.showId).maybeSingle();
+      if (!active) return;
+      if (error || !data) setScheduleMissing(true);
+      else { setScheduleMissing(false); setCurrentShow(data); }
+    };
+    fetchShow();
+    const showRefresh = window.setInterval(fetchShow, 15000);
+    const clock = window.setInterval(() => setScheduleNow(Date.now()), 5000);
+    const clockStart = window.setTimeout(() => setScheduleNow(Date.now()), 0);
+    return () => { active = false; window.clearInterval(showRefresh); window.clearInterval(clock); window.clearTimeout(clockStart); };
+  }, [state?.showId]);
 
   useEffect(() => {
     if (!movie || !theater || !date || !time) return;
@@ -120,6 +147,7 @@ export default function SeatSelection({ user }) {
   }
 
   const toggleSeat = (seatId) => {
+    if (!canBook) return;
     if (bookedSeats.includes(seatId)) return;
     if (!selectedSeats.includes(seatId) && selectedSeats.length >= 10) {
       alert("You can book up to 10 seats per checkout.");
@@ -135,6 +163,10 @@ export default function SeatSelection({ user }) {
 
   const handleOpenPayment = (e) => {
     e.preventDefault();
+    if (!canBook) {
+      alert(bookingStatus === "upcoming" ? "Bookings for this show have not opened yet." : "Bookings for this show are closed.");
+      return;
+    }
     if (!user) {
       alert("Please sign in with Google before booking seats.");
       return;
@@ -157,19 +189,22 @@ export default function SeatSelection({ user }) {
     const seatId = `${rowLetter}${col}`;
     const isBooked = bookedSeats.includes(seatId);
     const isSelected = selectedSeats.includes(seatId);
+    const isUnavailable = isBooked || !canBook;
 
     return (
       <button
         key={seatId}
         type="button"
-        disabled={isBooked}
+        disabled={isUnavailable}
         onClick={() => toggleSeat(seatId)}
         title={`Seat ${seatId}`}
-        aria-label={`Seat ${seatId}${isBooked ? ", unavailable" : isSelected ? ", selected" : ", available"}`}
+        aria-label={`Seat ${seatId}${isBooked ? ", unavailable" : !canBook ? ", booking closed" : isSelected ? ", selected" : ", available"}`}
         aria-pressed={isSelected}
         className={`h-8 w-8 text-[11px] font-semibold rounded transition touch-manipulation ${
           isBooked
             ? "bg-zinc-800 text-zinc-600 cursor-not-allowed"
+            : !canBook
+            ? "bg-zinc-900 text-zinc-600 cursor-not-allowed"
             : isSelected
             ? "bg-[#DC1C24] text-white shadow-md shadow-[#DC1C24]/30 cursor-pointer"
             : "border border-[#DC1C24]/70 text-[#EF232C] hover:bg-[#DC1C24]/20 cursor-pointer"
@@ -215,6 +250,8 @@ export default function SeatSelection({ user }) {
           Checking your previous checkout. If payment wasn’t completed, CinePass will cancel it and release those seats automatically.
         </p>
       )}
+
+      {!canBook && <p role="status" className="mx-auto mt-4 w-full max-w-5xl border border-amber-500/30 bg-amber-950/30 px-4 py-3 text-sm text-amber-100">{bookingStatus === "upcoming" ? `Bookings open ${formatScheduleTime(activeShow?.booking_opens_at, true)}.` : bookingStatus === "inactive" ? "This show is no longer available for booking." : "Bookings for this show are closed."}</p>}
 
       {/* 86-Seat Auditorium Grid */}
       <div className="max-w-3xl mx-auto w-full px-4 py-10 flex flex-col items-center">
@@ -281,7 +318,7 @@ export default function SeatSelection({ user }) {
       </div>
 
       {/* Bottom Checkout Bar */}
-      {selectedSeats.length > 0 && (
+      {selectedSeats.length > 0 && canBook && (
         <form
           onSubmit={handleOpenPayment}
           className="bg-zinc-950 border-t border-white/10 p-4 sticky bottom-0"
@@ -329,6 +366,7 @@ export default function SeatSelection({ user }) {
           movieTitle: movie.title,
           theaterName: theater.name,
           date,
+          showId: state.showId,
           dateLabel,
           time,
           seats: [...selectedSeats].sort(),

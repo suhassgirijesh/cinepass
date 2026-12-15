@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { supabase } from "../supabaseClient";
 import { MOVIES, SHOW_DATES, THEATERS } from "../data/mockdata";
+import { dateTimeInputToIso, dateTimeInputValue, formatShowDateLong, formatScheduleTime, formatShowTime, toTimeInputValue } from "../utils/showSchedule";
 import TicketScanner from "../components/TicketScanner";
 
 export default function AdminDashboard({ user }) {
@@ -26,6 +27,18 @@ export default function AdminDashboard({ user }) {
   const [ticketPrice, setTicketPrice] = useState("150");
   const [savingPrice, setSavingPrice] = useState(false);
   const [seatBlocks, setSeatBlocks] = useState([]);
+  const [showSchedules, setShowSchedules] = useState([]);
+  const [editingShowId, setEditingShowId] = useState(null);
+  const [savingShow, setSavingShow] = useState(false);
+  const [showForm, setShowForm] = useState({
+    movie_title: MOVIES[0]?.title || "",
+    theater_name: THEATERS[0]?.name || "",
+    show_date: SHOW_DATES[0]?.id || "",
+    show_time: "",
+    format: "2D • Digital",
+    booking_opens_at: "",
+    booking_closes_at: "",
+  });
   const [blockMovie, setBlockMovie] = useState(MOVIES[0]?.title || "");
   const [blockTheater, setBlockTheater] = useState(THEATERS[0]?.name || "");
   const [blockDate, setBlockDate] = useState(SHOW_DATES[0]?.id || "");
@@ -58,12 +71,20 @@ export default function AdminDashboard({ user }) {
     };
 
     const fetchAdminControls = async () => {
-      const [{ data: pricing }, { data: blocks }] = await Promise.all([
+      const [{ data: pricing }, { data: blocks }, { data: shows }] = await Promise.all([
         supabase.from("ticket_pricing").select("price_paise").eq("singleton", true).maybeSingle(),
         supabase.from("seat_blocks").select("*").order("created_at", { ascending: false }),
+        supabase.from("shows").select("*").order("show_date").order("show_time"),
       ]);
       if (pricing) setTicketPrice((Number(pricing.price_paise) / 100).toString());
       if (blocks) setSeatBlocks(blocks);
+      if (shows) {
+        setShowSchedules(shows);
+        setBlockMovie((current) => current || shows[0]?.movie_title || "");
+        setBlockTheater((current) => current || shows[0]?.theater_name || "");
+        setBlockDate((current) => current || shows[0]?.show_date || "");
+        setBlockTime((current) => current || shows[0]?.show_time || "");
+      }
     };
 
     fetchAllBookings();
@@ -93,7 +114,79 @@ export default function AdminDashboard({ user }) {
     };
   }, [isAdmin]);
 
-  const selectedBlockTheater = THEATERS.find((theater) => theater.name === blockTheater) || THEATERS[0];
+  const blockScheduleOptions = showSchedules.filter((show) => show.is_active);
+
+  const resetShowForm = () => {
+    setEditingShowId(null);
+    setShowForm({
+      movie_title: MOVIES[0]?.title || "",
+      theater_name: THEATERS[0]?.name || "",
+      show_date: SHOW_DATES[0]?.id || "",
+      show_time: "",
+      format: "2D • Digital",
+      booking_opens_at: "",
+      booking_closes_at: "",
+    });
+  };
+
+  const editShow = (show) => {
+    setEditingShowId(show.id);
+    setShowForm({
+      movie_title: show.movie_title,
+      theater_name: show.theater_name,
+      show_date: show.show_date,
+      show_time: toTimeInputValue(show.show_time),
+      format: show.format || "2D • Digital",
+      booking_opens_at: dateTimeInputValue(show.booking_opens_at),
+      booking_closes_at: dateTimeInputValue(show.booking_closes_at),
+    });
+    document.getElementById("show-schedule-manager")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+
+  const saveShow = async (event) => {
+    event.preventDefault();
+    const opensAt = dateTimeInputToIso(showForm.booking_opens_at);
+    const closesAt = dateTimeInputToIso(showForm.booking_closes_at);
+    if (opensAt && closesAt && new Date(opensAt) >= new Date(closesAt)) {
+      alert("The booking stop time must be after the booking start time.");
+      return;
+    }
+    setSavingShow(true);
+    const payload = {
+      movie_title: showForm.movie_title,
+      theater_name: showForm.theater_name,
+      show_date: showForm.show_date,
+      show_time: formatShowTime(showForm.show_time.trim()),
+      format: showForm.format.trim() || "2D • Digital",
+      booking_opens_at: opensAt,
+      booking_closes_at: closesAt,
+      updated_at: new Date().toISOString(),
+      created_by: user.id,
+    };
+    const query = editingShowId
+      ? supabase.from("shows").update(payload).eq("id", editingShowId)
+      : supabase.from("shows").insert(payload);
+    const { data, error } = await query.select().single();
+    setSavingShow(false);
+    if (error) {
+      alert(error.code === "23505" ? "That movie already has a show at this theatre, date, and time." : `Could not save show: ${error.message}`);
+      return;
+    }
+    setShowSchedules((current) => {
+      const next = current.filter((show) => show.id !== data.id);
+      return [...next, data].sort((a, b) => `${a.show_date} ${a.show_time}`.localeCompare(`${b.show_date} ${b.show_time}`));
+    });
+    resetShowForm();
+  };
+
+  const setShowActive = async (show, isActive) => {
+    const { data, error } = await supabase.from("shows").update({ is_active: isActive, updated_at: new Date().toISOString() }).eq("id", show.id).select().single();
+    if (error) {
+      alert(`Could not update show: ${error.message}`);
+      return;
+    }
+    setShowSchedules((current) => current.map((item) => item.id === show.id ? data : item));
+  };
 
   const scanTicket = useCallback(async (rawCode = scanInput) => {
     if (scanInFlight.current) return;
@@ -355,22 +448,56 @@ export default function AdminDashboard({ user }) {
               <div><h2 className="text-sm font-bold">Block a seat</h2><p className="mt-1 text-xs text-zinc-500">Blocked seats are unavailable during checkout.</p></div>
             </div>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              <select value={blockMovie} onChange={(event) => setBlockMovie(event.target.value)} className="min-w-0 border border-zinc-700 bg-black px-2 py-2 text-xs text-white outline-none focus:border-[#ff1736]">
-                {MOVIES.map((movie) => <option key={movie.id} value={movie.title}>{movie.title}</option>)}
-              </select>
-              <select value={blockTheater} onChange={(event) => { const theater = THEATERS.find((item) => item.name === event.target.value); setBlockTheater(event.target.value); setBlockTime(theater?.timings?.[0] || ""); }} className="min-w-0 border border-zinc-700 bg-black px-2 py-2 text-xs text-white outline-none focus:border-[#ff1736]">
-                {THEATERS.map((theater) => <option key={theater.id} value={theater.name}>{theater.name}</option>)}
-              </select>
-              <select value={blockDate} onChange={(event) => setBlockDate(event.target.value)} className="min-w-0 border border-zinc-700 bg-black px-2 py-2 text-xs text-white outline-none focus:border-[#ff1736]">
-                {SHOW_DATES.map((date) => <option key={date.id} value={date.id}>{date.fullDate || date.label}</option>)}
-              </select>
-              <select value={blockTime} onChange={(event) => setBlockTime(event.target.value)} className="min-w-0 border border-zinc-700 bg-black px-2 py-2 text-xs text-white outline-none focus:border-[#ff1736]">
-                {(selectedBlockTheater?.timings || []).map((time) => <option key={time} value={time}>{time}</option>)}
+              <select value={`${blockMovie}|${blockTheater}|${blockDate}|${blockTime}`} onChange={(event) => {
+                const [movieTitle, theaterName, showDate, showTime] = event.target.value.split("|");
+                setBlockMovie(movieTitle); setBlockTheater(theaterName); setBlockDate(showDate); setBlockTime(showTime);
+              }} className="col-span-2 min-w-0 border border-zinc-700 bg-black px-2 py-2 text-xs text-white outline-none focus:border-[#ff1736] sm:col-span-3">
+                {blockScheduleOptions.map((show) => <option key={show.id} value={`${show.movie_title}|${show.theater_name}|${show.show_date}|${show.show_time}`}>{show.movie_title} · {show.theater_name} · {formatShowDateLong(show.show_date)} · {formatShowTime(show.show_time)}</option>)}
               </select>
               <input value={blockSeat} onChange={(event) => setBlockSeat(event.target.value)} placeholder="Seat (e.g. A1)" maxLength={3} className="min-w-0 border border-zinc-700 bg-black px-2 py-2 text-xs uppercase text-white outline-none placeholder:normal-case focus:border-[#ff1736]" />
               <button type="submit" disabled={savingBlock || !blockMovie || !blockTheater || !blockDate || !blockTime} className="inline-flex items-center justify-center gap-2 bg-[#ff1736] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#d90024] disabled:opacity-60"><Lock className="h-3.5 w-3.5" />{savingBlock ? "Blocking…" : "Block seat"}</button>
             </div>
           </form>
+        </section>
+
+        <section id="show-schedule-manager" className="border border-zinc-800 bg-zinc-950 p-5">
+          <div className="mb-4 flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold">Show schedule &amp; booking window</h2>
+              <p className="mt-1 text-xs text-zinc-500">Add dates and showtimes, or set when bookings open and close. Booking window uses your device timezone.</p>
+            </div>
+            {editingShowId && <button type="button" onClick={resetShowForm} className="text-xs text-zinc-400 hover:text-white">Cancel edit</button>}
+          </div>
+          <form onSubmit={saveShow} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <select required value={showForm.movie_title} onChange={(event) => setShowForm((form) => ({ ...form, movie_title: event.target.value }))} className="min-w-0 border border-zinc-700 bg-black px-3 py-2 text-sm text-white outline-none focus:border-[#ff1736]" aria-label="Movie">
+              {MOVIES.map((movie) => <option key={movie.id} value={movie.title}>{movie.title}</option>)}
+            </select>
+            <select required value={showForm.theater_name} onChange={(event) => setShowForm((form) => ({ ...form, theater_name: event.target.value }))} className="min-w-0 border border-zinc-700 bg-black px-3 py-2 text-sm text-white outline-none focus:border-[#ff1736]" aria-label="Theatre">
+              {THEATERS.map((theater) => <option key={theater.id} value={theater.name}>{theater.name}</option>)}
+            </select>
+            <label className="text-[10px] text-zinc-500">Show date<input required type="date" value={showForm.show_date} onChange={(event) => setShowForm((form) => ({ ...form, show_date: event.target.value }))} className="mt-1 block w-full border border-zinc-700 bg-black px-3 py-2 text-sm text-white" /></label>
+            <label className="text-[10px] text-zinc-500">Show time<input required type="time" value={showForm.show_time} onChange={(event) => setShowForm((form) => ({ ...form, show_time: event.target.value }))} className="mt-1 block w-full border border-zinc-700 bg-black px-3 py-2 text-sm text-white" /></label>
+            <input value={showForm.format} onChange={(event) => setShowForm((form) => ({ ...form, format: event.target.value }))} placeholder="Format (e.g. 2D • Digital)" maxLength={80} className="min-w-0 border border-zinc-700 bg-black px-3 py-2 text-sm text-white placeholder:text-zinc-600" aria-label="Show format" />
+            <label className="text-[10px] text-zinc-500">Bookings open at (optional)<input type="datetime-local" value={showForm.booking_opens_at} onChange={(event) => setShowForm((form) => ({ ...form, booking_opens_at: event.target.value }))} className="mt-1 block w-full border border-zinc-700 bg-black px-3 py-2 text-sm text-white" /></label>
+            <label className="text-[10px] text-zinc-500">Bookings stop at (optional)<input type="datetime-local" value={showForm.booking_closes_at} onChange={(event) => setShowForm((form) => ({ ...form, booking_closes_at: event.target.value }))} className="mt-1 block w-full border border-zinc-700 bg-black px-3 py-2 text-sm text-white" /></label>
+            <button type="submit" disabled={savingShow} className="inline-flex items-center justify-center gap-2 bg-[#ff1736] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#d90024] disabled:opacity-60"><Save className="h-4 w-4" />{savingShow ? "Saving…" : editingShowId ? "Save show" : "Add show"}</button>
+          </form>
+          <p className="mt-2 text-[11px] text-zinc-600">Leave either booking time blank for no limit on that side. The booking window is enforced by the payment service.</p>
+          <div className="mt-5 divide-y divide-zinc-800 border-t border-zinc-800">
+            {showSchedules.length ? showSchedules.map((show) => (
+              <div key={show.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-xs">
+                <div className="min-w-0">
+                  <p className="font-semibold text-white">{show.movie_title} <span className="text-zinc-500">· {show.theater_name}</span></p>
+                  <p className="mt-1 text-zinc-400">{formatShowDateLong(show.show_date)} · {formatShowTime(show.show_time)} · {show.format}</p>
+                  <p className="mt-1 text-zinc-500">Bookings: {show.booking_opens_at ? formatScheduleTime(show.booking_opens_at, true) : "Open now"} → {show.booking_closes_at ? formatScheduleTime(show.booking_closes_at, true) : "No stop time"} · {show.is_active ? "Active" : "Inactive"}</p>
+                </div>
+                <div className="flex shrink-0 items-center gap-3">
+                  <button type="button" onClick={() => editShow(show)} className="text-zinc-300 hover:text-white">Edit</button>
+                  <button type="button" onClick={() => setShowActive(show, !show.is_active)} className={show.is_active ? "text-rose-400 hover:text-rose-300" : "text-emerald-400 hover:text-emerald-300"}>{show.is_active ? "Deactivate" : "Activate"}</button>
+                </div>
+              </div>
+            )) : <p className="py-4 text-xs text-zinc-500">No shows are configured yet.</p>}
+          </div>
         </section>
 
         <section className="grid min-w-0 gap-5 border border-zinc-800 bg-zinc-950 p-3 sm:p-5 lg:grid-cols-[minmax(0,1fr)_minmax(260px,360px)]">
