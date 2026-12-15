@@ -131,7 +131,7 @@ export const MOVIES = [
         image: hruthikImg,
       },
       {
-        name: "Prajwal",
+        name: "Prajwal K R",
         role: "DOP",
         image: prajwalImg,
       },
@@ -176,3 +176,4 @@ export const THEATERS = [
     ],
   },
 ];
+
