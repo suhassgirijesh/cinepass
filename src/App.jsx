@@ -27,7 +27,10 @@ function RouteScrollManager() {
     const scrollY = navigationType === "POP"
       ? scrollPositions.current.get(location.key) || 0
       : 0;
+    const previousScrollBehavior = document.documentElement.style.scrollBehavior;
+    document.documentElement.style.scrollBehavior = "auto";
     window.scrollTo(0, scrollY);
+    document.documentElement.style.scrollBehavior = previousScrollBehavior;
   }, [location.hash, location.key, navigationType]);
 
   return null;
