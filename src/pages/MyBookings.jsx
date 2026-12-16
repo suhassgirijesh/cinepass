@@ -90,7 +90,6 @@ export default function MyBookings({ user }) {
       const { data, error } = await supabase
         .from("bookings")
         .select("*")
-        .eq("user_id", user.id)
         .eq("status", "confirmed")
         .order("created_at", { ascending: false });
 
@@ -113,6 +112,7 @@ export default function MyBookings({ user }) {
                 customerName: row.customer_name || user.email || "Guest",
                 customerPhone: "",
                 paymentId: row.payment_id,
+                paymentMethod: row.payment_method || "razorpay",
               };
             }
             acc[row.booking_id].seats.push({ label: row.seat, token: row.ticket_token, scannedAt: row.scanned_at });
@@ -319,7 +319,7 @@ export default function MyBookings({ user }) {
                       {ticket.customerPhone ? `(${ticket.customerPhone})` : ""}
                     </span>
                     <span className="flex items-center gap-1.5 text-emerald-400 font-semibold">
-                      <QrCode className="w-4 h-4" /> Paid ₹{ticket.totalAmount}
+                      <QrCode className="w-4 h-4" /> {ticket.paymentMethod === "cash" ? "Paid by cash" : "Paid online"} · ₹{ticket.totalAmount}
                     </span>
                   </div>
                 </div>

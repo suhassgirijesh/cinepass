@@ -7,6 +7,7 @@ import {
   LogOut,
   Search,
   Download,
+  Mail,
   Trash2,
   Lock,
   Unlock,
@@ -46,6 +47,13 @@ export default function AdminDashboard({ user }) {
   const [blockSeat, setBlockSeat] = useState("");
   const [savingBlock, setSavingBlock] = useState(false);
   const [releasingBlockKey, setReleasingBlockKey] = useState(null);
+  const [cashShowId, setCashShowId] = useState("");
+  const [cashCustomerName, setCashCustomerName] = useState("");
+  const [cashCustomerEmail, setCashCustomerEmail] = useState("");
+  const [cashSeats, setCashSeats] = useState("");
+  const [cashCollected, setCashCollected] = useState(false);
+  const [creatingCashBooking, setCreatingCashBooking] = useState(false);
+  const [resendingCashBooking, setResendingCashBooking] = useState(null);
   const [scanInput, setScanInput] = useState("");
   const [scanResult, setScanResult] = useState(null);
   const [scanning, setScanning] = useState(false);
@@ -80,6 +88,7 @@ export default function AdminDashboard({ user }) {
       if (blocks) setSeatBlocks(blocks);
       if (shows) {
         setShowSchedules(shows);
+        setCashShowId((current) => current || shows.find((show) => show.is_active)?.id || "");
         setBlockMovie((current) => current || shows[0]?.movie_title || "");
         setBlockTheater((current) => current || shows[0]?.theater_name || "");
         setBlockDate((current) => current || shows[0]?.show_date || "");
@@ -298,6 +307,47 @@ export default function AdminDashboard({ user }) {
     }
   };
 
+  const createCashBooking = async (event) => {
+    event.preventDefault();
+    const selectedSeats = cashSeats.split(/[ ,]+/).map((seat) => seat.trim().toUpperCase()).filter(Boolean);
+    if (!cashCollected) {
+      alert("Confirm that cash has been collected before creating a ticket.");
+      return;
+    }
+    setCreatingCashBooking(true);
+    const { data, error } = await supabase.functions.invoke("admin-cash-booking", {
+      body: {
+        bookingId: crypto.randomUUID(),
+        showId: cashShowId,
+        customerName: cashCustomerName.trim(),
+        customerEmail: cashCustomerEmail.trim(),
+        seats: selectedSeats,
+        cashCollected: true,
+      },
+    });
+    setCreatingCashBooking(false);
+    if (error || data?.error) {
+      alert(data?.error || error?.message || "Could not create the cash booking.");
+      return;
+    }
+    setCashCustomerName("");
+    setCashCustomerEmail("");
+    setCashSeats("");
+    setCashCollected(false);
+    if (data.emailSent) alert(`Cash ticket created for ₹${Number(data.totalAmount).toFixed(2)} and emailed to the customer.`);
+    else alert(`Cash booking saved for ₹${Number(data.totalAmount).toFixed(2)}, but the email did not send. Use “Resend ticket” in the bookings table.`);
+    const { data: refreshed } = await supabase.from("bookings").select("*").eq("status", "confirmed").order("created_at", { ascending: false });
+    if (refreshed) setAllBookings(refreshed);
+  };
+
+  const resendCashTicket = async (bookingId) => {
+    setResendingCashBooking(bookingId);
+    const { data, error } = await supabase.functions.invoke("admin-cash-booking", { body: { action: "resend", bookingId } });
+    setResendingCashBooking(null);
+    if (error || !data?.emailSent) alert(data?.error || error?.message || "Could not resend the ticket email.");
+    else alert("Ticket email sent again.");
+  };
+
   const handleExportCSV = () => {
     const headers = [
       "Booking ID",
@@ -307,6 +357,7 @@ export default function AdminDashboard({ user }) {
       "Date",
       "Showtime",
       "Seat",
+      "Payment Method",
       "Payment ID",
       "Amount (INR)",
     ];
@@ -318,6 +369,7 @@ export default function AdminDashboard({ user }) {
       b.show_date,
       b.show_time,
       b.seat,
+      b.payment_method === "cash" ? "cash" : "razorpay",
       b.payment_id || "",
       b.price,
     ]);
@@ -460,6 +512,30 @@ export default function AdminDashboard({ user }) {
           </form>
         </section>
 
+        <form onSubmit={createCashBooking} className="border border-zinc-800 bg-zinc-950 p-5">
+          <div className="mb-4 flex items-center gap-2">
+            <Ticket className="h-4 w-4 text-[#ff233d]" />
+            <div>
+              <h2 className="text-sm font-bold">Cash booking</h2>
+              <p className="mt-1 text-xs text-zinc-500">Record cash collected in person, reserve seats, and email the customer a confirmed M‑Ticket.</p>
+            </div>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <select required value={cashShowId} onChange={(event) => setCashShowId(event.target.value)} className="min-w-0 border border-zinc-700 bg-black px-3 py-2 text-sm text-white" aria-label="Show for cash booking">
+              <option value="">Select show</option>
+              {blockScheduleOptions.map((show) => <option key={show.id} value={show.id}>{show.movie_title} · {show.theater_name} · {formatShowDateLong(show.show_date)} · {formatShowTime(show.show_time)}</option>)}
+            </select>
+            <input required maxLength={120} value={cashCustomerName} onChange={(event) => setCashCustomerName(event.target.value)} placeholder="Customer name" className="min-w-0 border border-zinc-700 bg-black px-3 py-2 text-sm text-white placeholder:text-zinc-600" />
+            <input required type="email" maxLength={254} value={cashCustomerEmail} onChange={(event) => setCashCustomerEmail(event.target.value)} placeholder="Customer email" className="min-w-0 border border-zinc-700 bg-black px-3 py-2 text-sm text-white placeholder:text-zinc-600" />
+            <input required value={cashSeats} onChange={(event) => setCashSeats(event.target.value)} placeholder="Seats, e.g. A1, A2" className="min-w-0 border border-zinc-700 bg-black px-3 py-2 text-sm uppercase text-white placeholder:normal-case placeholder:text-zinc-600" />
+          </div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+            <label className="flex items-center gap-2 text-xs text-zinc-300"><input type="checkbox" checked={cashCollected} onChange={(event) => setCashCollected(event.target.checked)} className="accent-[#ff1736]" /> I confirm the cash has been collected.</label>
+            <button type="submit" disabled={creatingCashBooking || !cashShowId || !cashCollected} className="inline-flex items-center gap-2 bg-[#ff1736] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#d90024] disabled:opacity-50"><Ticket className="h-4 w-4" />{creatingCashBooking ? "Creating ticket…" : "Create cash M‑Ticket"}</button>
+          </div>
+          <p className="mt-2 text-[11px] text-zinc-600">The ticket appears for a signed-in Google account using the same email address. Cash bookings reserve seats immediately.</p>
+        </form>
+
         <section id="show-schedule-manager" className="border border-zinc-800 bg-zinc-950 p-5">
           <div className="mb-4 flex items-center justify-between gap-3">
             <div>
@@ -562,7 +638,7 @@ export default function AdminDashboard({ user }) {
                   <th className="px-4 py-3">Email</th>
                   <th className="px-4 py-3">Theater & Show</th>
                   <th className="px-4 py-3">Seat</th>
-                  <th className="px-4 py-3">Payment ID</th>
+                  <th className="px-4 py-3">Payment</th>
                   <th className="px-4 py-3 text-right">Amount</th>
                   <th className="px-4 py-3 text-center">Action</th>
                 </tr>
@@ -593,12 +669,13 @@ export default function AdminDashboard({ user }) {
                       </td>
                       <td className="px-4 py-3 font-bold text-white">{b.seat}</td>
                       <td className="px-4 py-3 font-mono text-zinc-400">
-                        {b.payment_id || "—"}
+                        {b.payment_method === "cash" ? <span className="font-sans font-semibold text-emerald-400">Paid by cash</span> : b.payment_id || "Razorpay"}
                       </td>
                       <td className="px-4 py-3 text-right font-bold text-[#ff5368]">
                         ₹{b.price}
                       </td>
                       <td className="px-4 py-3 text-center">
+                        {b.payment_method === "cash" && <button type="button" onClick={() => resendCashTicket(b.booking_id)} disabled={resendingCashBooking === b.booking_id} title="Resend ticket email" className="mr-2 text-zinc-500 hover:text-emerald-400 p-1 rounded transition disabled:opacity-50"><Mail className="w-4 h-4 inline" /></button>}
                         <button
                           type="button"
                           onClick={() => handleDeleteBooking(b.id, b.seat)}
