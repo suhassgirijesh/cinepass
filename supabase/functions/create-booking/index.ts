@@ -125,7 +125,11 @@ Deno.serve(async (req: Request) => {
       return Response.json({ error: "Could not create a payment link." }, { status: 502, headers: corsHeaders });
     }
 
-    const { error: linkError } = await admin.rpc("set_booking_payment_link", { p_booking_id: bookingId, p_payment_link_id: paymentLink.id });
+    const { error: linkError } = await admin.rpc("set_booking_payment_link_details", {
+      p_booking_id: bookingId,
+      p_payment_link_id: paymentLink.id,
+      p_razorpay_order_id: paymentLink.order_id,
+    });
     if (linkError) {
       await fetch(`https://api.razorpay.com/v1/payment_links/${encodeURIComponent(paymentLink.id)}/cancel`, {
         method: "POST",

@@ -86,6 +86,81 @@ Deno.serve(async (req: Request) => {
 
     const event = JSON.parse(rawBody);
     console.info("Razorpay webhook event received", event.event || "unknown");
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (!supabaseUrl || !serviceRoleKey) throw new Error("Webhook database configuration is missing");
+    const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey);
+
+    if (event.event === "payment.failed") {
+      const payment = event.payload?.payment?.entity;
+      if (payment?.status !== "failed" || typeof payment.order_id !== "string" || !payment.order_id) {
+        return Response.json({ ignored: true, reason: "Payment failure has no usable order reference." });
+      }
+
+      const { data: rows, error: lookupError } = await supabaseAdmin.from("bookings")
+        .select("booking_id,status,payment_link_id,razorpay_order_id")
+        .eq("razorpay_order_id", payment.order_id);
+      if (lookupError) throw lookupError;
+      if (!rows?.length) return Response.json({ received: true, matched: false });
+      const bookingId = rows[0].booking_id;
+      const paymentLinkId = rows[0].payment_link_id;
+      if (rows.some((row) => row.booking_id !== bookingId || row.payment_link_id !== paymentLinkId)) {
+        throw new Error("Payment order maps to inconsistent booking rows");
+      }
+      if (rows.every((row) => row.status !== "pending")) return Response.json({ received: true, released: false });
+      if (!paymentLinkId) throw new Error("Pending booking has no payment link");
+
+      const razorpayKeyId = Deno.env.get("RAZORPAY_KEY_ID");
+      const razorpayKeySecret = Deno.env.get("RAZORPAY_KEY_SECRET");
+      if (!razorpayKeyId || !razorpayKeySecret) throw new Error("Razorpay API credentials are missing");
+      const authorization = `Basic ${btoa(`${razorpayKeyId}:${razorpayKeySecret}`)}`;
+      const fetchLink = async () => fetch(`https://api.razorpay.com/v1/payment_links/${encodeURIComponent(paymentLinkId)}`, {
+        headers: { Authorization: authorization },
+      });
+
+      let linkResponse = await fetchLink();
+      let link = await linkResponse.json();
+      if (!linkResponse.ok) throw new Error(`Could not verify failed payment link (${linkResponse.status})`);
+      if (link.id !== paymentLinkId || link.reference_id !== bookingId) throw new Error("Payment link does not match booking");
+      if (link.status === "paid" || Number(link.amount_paid) > 0) {
+        return Response.json({ received: true, released: false, status: "paid" });
+      }
+
+      if (link.status !== "expired" && link.status !== "cancelled") {
+        const cancelResponse = await fetch(`https://api.razorpay.com/v1/payment_links/${encodeURIComponent(paymentLinkId)}/cancel`, {
+          method: "POST",
+          headers: { Authorization: authorization },
+        });
+        link = await cancelResponse.json();
+        if (!cancelResponse.ok && link.status !== "cancelled") {
+          linkResponse = await fetchLink();
+          const latest = await linkResponse.json();
+          if (!linkResponse.ok) throw new Error("Could not confirm payment link cancellation");
+          if (latest.status === "paid" || Number(latest.amount_paid) > 0) {
+            return Response.json({ received: true, released: false, status: "paid" });
+          }
+          if (!["expired", "cancelled"].includes(latest.status)) throw new Error("Payment link remains active after failed payment");
+          link = latest;
+        }
+      }
+
+      if (!["expired", "cancelled"].includes(link.status)) {
+        linkResponse = await fetchLink();
+        const latest = await linkResponse.json();
+        if (!linkResponse.ok) throw new Error("Could not verify payment link after cancellation");
+        if (latest.status === "paid" || Number(latest.amount_paid) > 0) {
+          return Response.json({ received: true, released: false, status: "paid" });
+        }
+        if (!["expired", "cancelled"].includes(latest.status)) throw new Error("Payment link was not cancelled");
+        link = latest;
+      }
+
+      const { error: releaseError } = await supabaseAdmin.rpc("release_booking_reservation", { p_booking_id: bookingId });
+      if (releaseError) throw releaseError;
+      console.info("Released booking after failed payment and cancelled link", { bookingId, paymentId: payment.id });
+      return Response.json({ received: true, released: true });
+    }
+
     if (!["payment_link.paid", "payment_link.expired", "payment_link.cancelled"].includes(event.event)) {
       console.info("Razorpay webhook event ignored", event.event || "unknown");
       return Response.json({ ignored: true });
@@ -100,10 +175,6 @@ Deno.serve(async (req: Request) => {
       if (typeof bookingId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(bookingId)) {
         return new Response("Invalid booking reference", { status: 400 });
       }
-      const supabaseUrl = Deno.env.get("SUPABASE_URL");
-      const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-      if (!supabaseUrl || !serviceRoleKey) throw new Error("Webhook database configuration is missing");
-      const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey);
       const { data: rows, error: lookupError } = await supabaseAdmin.from("bookings")
         .select("booking_id,status,payment_link_id")
         .eq("booking_id", bookingId)
@@ -119,10 +190,6 @@ Deno.serve(async (req: Request) => {
     const order = link?.notes || {};
     if (!link?.id || !payment?.id || payment.status !== "captured") return new Response("Invalid captured payment payload", { status: 400 });
 
-    const supabaseUrl = Deno.env.get("SUPABASE_URL");
-    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-    if (!supabaseUrl || !serviceRoleKey) throw new Error("Webhook database configuration is missing");
-    const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey);
     const { error } = await supabaseAdmin.rpc("confirm_booking_payment", {
       p_booking_id: order.booking_id,
       p_payment_link_id: link.id,
