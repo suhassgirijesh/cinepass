@@ -25,6 +25,7 @@ export default function SeatSelection({ user }) {
   const navigate = useNavigate();
   const [selectedSeats, setSelectedSeats] = useState([]);
   const [bookedSeats, setBookedSeats] = useState([]);
+  const [seatAvailabilityStatus, setSeatAvailabilityStatus] = useState("loading");
   const [pricePaise, setPricePaise] = useState(Math.round(Number(state?.price || 150) * 100));
   const [customerName, setCustomerName] = useState(user?.user_metadata?.full_name || "");
   const [showPayment, setShowPayment] = useState(false);
@@ -70,26 +71,38 @@ export default function SeatSelection({ user }) {
     if (!movie || !theater || !date || !time) return;
 
     const fetchBookedSeats = async () => {
-      const [{ data, error }, { data: pricing }] = await Promise.all([
-        supabase.rpc("get_show_booked_seats", {
-          p_movie_title: movie.title,
-          p_theater_name: theater.name,
-          p_show_date: date,
-          p_show_time: time,
-        }),
-        supabase.from("ticket_pricing").select("price_paise").eq("singleton", true).maybeSingle(),
-      ]);
+      try {
+        const [{ data, error }, { data: pricing }] = await Promise.all([
+          supabase.rpc("get_show_booked_seats", {
+            p_movie_title: movie.title,
+            p_theater_name: theater.name,
+            p_show_date: date,
+            p_show_time: time,
+          }),
+          supabase.from("ticket_pricing").select("price_paise").eq("singleton", true).maybeSingle(),
+        ]);
 
-      if (pricing && Number.isSafeInteger(Number(pricing.price_paise))) {
-        setPricePaise(Number(pricing.price_paise));
-      }
+        if (error || !data) {
+          console.error("Could not load seat availability", error);
+          setSeatAvailabilityStatus("error");
+          setSelectedSeats([]);
+          return;
+        }
 
-      if (!error && data) {
+        if (pricing && Number.isSafeInteger(Number(pricing.price_paise))) {
+          setPricePaise(Number(pricing.price_paise));
+        }
+
         const occupied = data
           .filter((row) => !row.reservation_expires_at || new Date(row.reservation_expires_at).getTime() > Date.now())
           .map((row) => row.seat);
         setBookedSeats(occupied);
         setSelectedSeats((prev) => prev.filter((s) => !occupied.includes(s)));
+        setSeatAvailabilityStatus("ready");
+      } catch (error) {
+        console.error("Seat availability request failed", error);
+        setSeatAvailabilityStatus("error");
+        setSelectedSeats([]);
       }
     };
 
@@ -148,6 +161,7 @@ export default function SeatSelection({ user }) {
 
   const toggleSeat = (seatId) => {
     if (!canBook) return;
+    if (seatAvailabilityStatus !== "ready") return;
     if (bookedSeats.includes(seatId)) return;
     if (!selectedSeats.includes(seatId) && selectedSeats.length >= 10) {
       alert("You can book up to 10 seats per checkout.");
@@ -165,6 +179,10 @@ export default function SeatSelection({ user }) {
     e.preventDefault();
     if (!canBook) {
       alert(bookingStatus === "upcoming" ? "Bookings for this show have not opened yet." : "Bookings for this show are closed.");
+      return;
+    }
+    if (seatAvailabilityStatus !== "ready") {
+      alert("Seat availability could not be confirmed. Please wait a moment and try again.");
       return;
     }
     if (!user) {
@@ -189,7 +207,7 @@ export default function SeatSelection({ user }) {
     const seatId = `${rowLetter}${col}`;
     const isBooked = bookedSeats.includes(seatId);
     const isSelected = selectedSeats.includes(seatId);
-    const isUnavailable = isBooked || !canBook;
+    const isUnavailable = isBooked || !canBook || seatAvailabilityStatus !== "ready";
 
     return (
       <button
@@ -198,12 +216,12 @@ export default function SeatSelection({ user }) {
         disabled={isUnavailable}
         onClick={() => toggleSeat(seatId)}
         title={`Seat ${seatId}`}
-        aria-label={`Seat ${seatId}${isBooked ? ", unavailable" : !canBook ? ", booking closed" : isSelected ? ", selected" : ", available"}`}
+        aria-label={`Seat ${seatId}${isBooked ? ", unavailable" : !canBook ? ", booking closed" : seatAvailabilityStatus === "loading" ? ", checking availability" : seatAvailabilityStatus === "error" ? ", availability could not be confirmed" : isSelected ? ", selected" : ", available"}`}
         aria-pressed={isSelected}
         className={`h-8 w-8 text-[11px] font-semibold rounded transition touch-manipulation ${
           isBooked
             ? "bg-zinc-800 text-zinc-600 cursor-not-allowed"
-            : !canBook
+            : !canBook || seatAvailabilityStatus !== "ready"
             ? "bg-zinc-900 text-zinc-600 cursor-not-allowed"
             : isSelected
             ? "bg-[#DC1C24] text-white shadow-md shadow-[#DC1C24]/30 cursor-pointer"
@@ -238,7 +256,7 @@ export default function SeatSelection({ user }) {
 
           <div className="flex items-center gap-2">
             <span className="text-xs font-semibold bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 px-3 py-1 rounded-full">
-              {availableCount} / 86 Left
+              {seatAvailabilityStatus === "ready" ? availableCount : "—"} / 86 Left
             </span>
             <span className="text-xs font-semibold bg-[#DC1C24]/15 border border-[#DC1C24]/30 text-[#EF232C] px-3 py-1 rounded-full">₹{effectivePrice} / ticket</span>
           </div>
@@ -252,6 +270,8 @@ export default function SeatSelection({ user }) {
       )}
 
       {!canBook && <p role="status" className="mx-auto mt-4 w-full max-w-5xl border border-amber-500/30 bg-amber-950/30 px-4 py-3 text-sm text-amber-100">{bookingStatus === "upcoming" ? `Bookings open ${formatScheduleTime(activeShow?.booking_opens_at, true)}.` : bookingStatus === "inactive" ? "This show is no longer available for booking." : "Bookings for this show are closed."}</p>}
+      {seatAvailabilityStatus === "loading" && <p role="status" className="mx-auto mt-4 w-full max-w-5xl border border-white/10 bg-zinc-950 px-4 py-3 text-sm text-zinc-300">Checking seat availability…</p>}
+      {seatAvailabilityStatus === "error" && <p role="alert" className="mx-auto mt-4 w-full max-w-5xl border border-red-500/30 bg-red-950/30 px-4 py-3 text-sm text-red-200">We couldn’t verify which seats are available. Booking is paused while we reconnect. This page will retry automatically.</p>}
 
       {/* 86-Seat Auditorium Grid */}
       <div className="max-w-3xl mx-auto w-full px-4 py-10 flex flex-col items-center">
