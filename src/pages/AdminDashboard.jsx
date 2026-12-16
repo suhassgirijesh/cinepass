@@ -244,11 +244,32 @@ export default function AdminDashboard({ user }) {
     else setTicketPrice((pricePaise / 100).toString());
   };
 
+  const refreshSeatBlocks = async () => {
+    const { data, error } = await supabase.from("seat_blocks").select("*").order("created_at", { ascending: false });
+    if (error) {
+      console.error("Could not refresh manually blocked seats", error);
+      return null;
+    }
+    setSeatBlocks(data || []);
+    return data || [];
+  };
+
   const addSeatBlock = async (event) => {
     event.preventDefault();
     const normalizedSeat = blockSeat.trim().toUpperCase();
     if (!/^[A-H](?:[1-9]|1[0-2])$/.test(normalizedSeat)) {
       alert("Enter a valid seat label, such as A1 or H10.");
+      return;
+    }
+    const isAlreadyBlocked = seatBlocks.some((block) =>
+      block.movie_title === blockMovie
+      && block.theater_name === blockTheater
+      && block.show_date === blockDate
+      && block.show_time === blockTime
+      && block.seat === normalizedSeat
+    );
+    if (isAlreadyBlocked) {
+      alert(`${normalizedSeat} is already blocked for this show. It is unavailable to customers.`);
       return;
     }
     setSavingBlock(true);
@@ -262,14 +283,19 @@ export default function AdminDashboard({ user }) {
     });
     setSavingBlock(false);
     if (error) {
+      if (error.code === "23505" && error.message.includes("seat_blocks_pkey")) {
+        await refreshSeatBlocks();
+        setBlockSeat("");
+        alert(`${normalizedSeat} is already blocked for this show. The blocked seats list has been refreshed.`);
+        return;
+      }
       alert(error.message.includes("SEAT_UNAVAILABLE")
         ? "That seat is already sold or held by a customer."
         : `Could not block seat: ${error.message}`);
       return;
     }
     setBlockSeat("");
-    const { data } = await supabase.from("seat_blocks").select("*").order("created_at", { ascending: false });
-    if (data) setSeatBlocks(data);
+    await refreshSeatBlocks();
   };
 
   const removeSeatBlock = async (block) => {
@@ -294,7 +320,7 @@ export default function AdminDashboard({ user }) {
       if (currentBlocks) setSeatBlocks(currentBlocks);
       return;
     }
-    setSeatBlocks((current) => current.filter((item) => `${item.movie_title}|${item.theater_name}|${item.show_date}|${item.show_time}|${item.seat}` !== blockKey));
+    await refreshSeatBlocks();
   };
 
   const handleDeleteBooking = async (rowId, seatLabel) => {
@@ -416,6 +442,14 @@ export default function AdminDashboard({ user }) {
       b.customer_email?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       b.seat?.toLowerCase().includes(searchTerm.toLowerCase())
   );
+  const normalizedBlockSeat = blockSeat.trim().toUpperCase();
+  const selectedSeatAlreadyBlocked = seatBlocks.some((block) =>
+    block.movie_title === blockMovie
+    && block.theater_name === blockTheater
+    && block.show_date === blockDate
+    && block.show_time === blockTime
+    && block.seat === normalizedBlockSeat
+  );
 
   return (
     <div className="min-h-screen bg-zinc-950 text-white py-6 px-3 sm:px-4 sm:py-8">
@@ -507,8 +541,9 @@ export default function AdminDashboard({ user }) {
                 {blockScheduleOptions.map((show) => <option key={show.id} value={`${show.movie_title}|${show.theater_name}|${show.show_date}|${show.show_time}`}>{show.movie_title} · {show.theater_name} · {formatShowDateLong(show.show_date)} · {formatShowTime(show.show_time)}</option>)}
               </select>
               <input value={blockSeat} onChange={(event) => setBlockSeat(event.target.value)} placeholder="Seat (e.g. A1)" maxLength={3} className="min-w-0 border border-zinc-700 bg-black px-2 py-2 text-xs uppercase text-white outline-none placeholder:normal-case focus:border-[#ff1736]" />
-              <button type="submit" disabled={savingBlock || !blockMovie || !blockTheater || !blockDate || !blockTime} className="inline-flex items-center justify-center gap-2 bg-[#ff1736] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#d90024] disabled:opacity-60"><Lock className="h-3.5 w-3.5" />{savingBlock ? "Blocking…" : "Block seat"}</button>
+              <button type="submit" disabled={savingBlock || selectedSeatAlreadyBlocked || !blockMovie || !blockTheater || !blockDate || !blockTime} className="inline-flex items-center justify-center gap-2 bg-[#ff1736] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#d90024] disabled:opacity-60"><Lock className="h-3.5 w-3.5" />{savingBlock ? "Blocking…" : selectedSeatAlreadyBlocked ? "Already blocked" : "Block seat"}</button>
             </div>
+            {selectedSeatAlreadyBlocked && <p className="mt-2 text-[11px] text-amber-400">{normalizedBlockSeat} is already blocked for the selected show. Unblock it in the list below before changing its status.</p>}
           </form>
         </section>
 
