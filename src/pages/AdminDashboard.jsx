@@ -21,6 +21,19 @@ import { MOVIES, SHOW_DATES, THEATERS } from "../data/mockdata";
 import { dateTimeInputToIso, dateTimeInputValue, formatShowDateLong, formatScheduleTime, formatShowTime, toTimeInputValue } from "../utils/showSchedule";
 import TicketScanner from "../components/TicketScanner";
 
+async function getFunctionErrorMessage(error, fallback) {
+  const response = error?.context;
+  if (response && typeof response.clone === "function") {
+    try {
+      const body = await response.clone().json();
+      if (typeof body?.error === "string" && body.error.trim()) return body.error;
+    } catch {
+      // Fall through to the client error message when the response isn't JSON.
+    }
+  }
+  return error?.message || fallback;
+}
+
 export default function AdminDashboard({ user }) {
   const [allBookings, setAllBookings] = useState([]);
   const [searchTerm, setSearchTerm] = useState("");
@@ -353,7 +366,7 @@ export default function AdminDashboard({ user }) {
     });
     setCreatingCashBooking(false);
     if (error || data?.error) {
-      alert(data?.error || error?.message || "Could not create the cash booking.");
+      alert(data?.error || await getFunctionErrorMessage(error, "Could not create the cash booking."));
       return;
     }
     setCashCustomerName("");
@@ -370,7 +383,7 @@ export default function AdminDashboard({ user }) {
     setResendingCashBooking(bookingId);
     const { data, error } = await supabase.functions.invoke("admin-cash-booking", { body: { action: "resend", bookingId } });
     setResendingCashBooking(null);
-    if (error || !data?.emailSent) alert(data?.error || error?.message || "Could not resend the ticket email.");
+    if (error || !data?.emailSent) alert(data?.error || await getFunctionErrorMessage(error, "Could not resend the ticket email."));
     else alert("Ticket email sent again.");
   };
 
