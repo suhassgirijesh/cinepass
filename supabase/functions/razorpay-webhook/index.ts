@@ -96,12 +96,71 @@ Deno.serve(async (req: Request) => {
       if (payment?.status !== "failed" || typeof payment.order_id !== "string" || !payment.order_id) {
         return Response.json({ ignored: true, reason: "Payment failure has no usable order reference." });
       }
+      const razorpayKeyId = Deno.env.get("RAZORPAY_KEY_ID");
+      const razorpayKeySecret = Deno.env.get("RAZORPAY_KEY_SECRET");
+      if (!razorpayKeyId || !razorpayKeySecret) throw new Error("Razorpay API credentials are missing");
 
-      const { data: rows, error: lookupError } = await supabaseAdmin.from("bookings")
+      const { data: matchingRows, error: lookupError } = await supabaseAdmin.from("bookings")
         .select("booking_id,status,payment_link_id,razorpay_order_id")
         .eq("razorpay_order_id", payment.order_id);
       if (lookupError) throw lookupError;
-      if (!rows?.length) return Response.json({ received: true, matched: false });
+      let rows = matchingRows || [];
+
+      // Razorpay may not attach an order ID to a new payment link until a
+      // customer starts a payment attempt. Resolve older/new links against
+      // recent pending link records using the failed payment ID or order ID.
+      if (!rows.length) {
+        const recentCutoff = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+        const { data: pendingRows, error: pendingError } = await supabaseAdmin.from("bookings")
+          .select("booking_id,status,payment_link_id,razorpay_order_id")
+          .eq("status", "pending")
+          .is("razorpay_order_id", null)
+          .not("payment_link_id", "is", null)
+          .gt("reservation_expires_at", new Date().toISOString())
+          .gte("created_at", recentCutoff)
+          .order("created_at", { ascending: false })
+          .limit(500);
+        if (pendingError) throw pendingError;
+
+        const candidateLinks = [...new Map((pendingRows || []).map((row) => [row.payment_link_id, row])).values()];
+        let lookupFailed = false;
+        const matchedCandidate = (await Promise.all(candidateLinks.map(async (candidate) => {
+          try {
+            const response = await fetch(`https://api.razorpay.com/v1/payment_links/${encodeURIComponent(candidate.payment_link_id)}`, {
+              headers: { Authorization: `Basic ${btoa(`${razorpayKeyId}:${razorpayKeySecret}`)}` },
+            });
+            if (!response.ok) {
+              lookupFailed = true;
+              return null;
+            }
+            const linkDetails = await response.json();
+            if (linkDetails.id !== candidate.payment_link_id || linkDetails.reference_id !== candidate.booking_id) return null;
+            const paymentIsOnLink = Array.isArray(linkDetails.payments)
+              && linkDetails.payments.some((linkPayment: any) => linkPayment.id === payment.id);
+            return linkDetails.order_id === payment.order_id || paymentIsOnLink ? candidate : null;
+          } catch (error) {
+            lookupFailed = true;
+            console.error("Could not inspect a pending payment link after failure", String(error));
+            return null;
+          }
+        }))).find(Boolean);
+
+        if (!matchedCandidate) {
+          if (lookupFailed) throw new Error("Could not match failed payment to a pending booking; Razorpay should retry the webhook");
+          return Response.json({ received: true, matched: false });
+        }
+
+        rows = (pendingRows || []).filter((row) =>
+          row.booking_id === matchedCandidate.booking_id && row.payment_link_id === matchedCandidate.payment_link_id
+        );
+        const { error: orderUpdateError } = await supabaseAdmin.from("bookings")
+          .update({ razorpay_order_id: payment.order_id })
+          .eq("booking_id", matchedCandidate.booking_id)
+          .eq("payment_link_id", matchedCandidate.payment_link_id)
+          .eq("status", "pending");
+        if (orderUpdateError) throw orderUpdateError;
+      }
+
       const bookingId = rows[0].booking_id;
       const paymentLinkId = rows[0].payment_link_id;
       if (rows.some((row) => row.booking_id !== bookingId || row.payment_link_id !== paymentLinkId)) {
@@ -110,9 +169,6 @@ Deno.serve(async (req: Request) => {
       if (rows.every((row) => row.status !== "pending")) return Response.json({ received: true, released: false });
       if (!paymentLinkId) throw new Error("Pending booking has no payment link");
 
-      const razorpayKeyId = Deno.env.get("RAZORPAY_KEY_ID");
-      const razorpayKeySecret = Deno.env.get("RAZORPAY_KEY_SECRET");
-      if (!razorpayKeyId || !razorpayKeySecret) throw new Error("Razorpay API credentials are missing");
       const authorization = `Basic ${btoa(`${razorpayKeyId}:${razorpayKeySecret}`)}`;
       const fetchLink = async () => fetch(`https://api.razorpay.com/v1/payment_links/${encodeURIComponent(paymentLinkId)}`, {
         headers: { Authorization: authorization },

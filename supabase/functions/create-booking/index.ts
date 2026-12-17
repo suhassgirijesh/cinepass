@@ -125,35 +125,10 @@ Deno.serve(async (req: Request) => {
       return Response.json({ error: "Could not create a payment link." }, { status: 502, headers: corsHeaders });
     }
 
-    let razorpayOrderId = paymentLink.order_id;
-    if (typeof razorpayOrderId !== "string" || !razorpayOrderId) {
-      const detailResponse = await fetch(`https://api.razorpay.com/v1/payment_links/${encodeURIComponent(paymentLink.id)}`, {
-        headers: { Authorization: `Basic ${btoa(`${publicKey}:${secretKey}`)}` },
-      });
-      const linkDetails = await detailResponse.json().catch(() => ({}));
-      if (!detailResponse.ok || linkDetails.id !== paymentLink.id || linkDetails.reference_id !== bookingId
-        || typeof linkDetails.order_id !== "string" || !linkDetails.order_id) {
-        await fetch(`https://api.razorpay.com/v1/payment_links/${encodeURIComponent(paymentLink.id)}/cancel`, {
-          method: "POST",
-          headers: { Authorization: `Basic ${btoa(`${publicKey}:${secretKey}`)}` },
-        }).catch(() => {});
-        await admin.rpc("release_booking_reservation", { p_booking_id: bookingId });
-        reservationId = null;
-        console.error("Could not resolve Razorpay order ID for booking", JSON.stringify({
-          httpStatus: detailResponse.status,
-          paymentLinkId: paymentLink.id,
-          referenceMatches: linkDetails.reference_id === bookingId,
-          hasOrderId: Boolean(linkDetails.order_id),
-        }));
-        return Response.json({ error: "Could not verify the payment link. The seat hold was released; please try again." }, { status: 502, headers: corsHeaders });
-      }
-      razorpayOrderId = linkDetails.order_id;
-    }
-
     const { error: linkError } = await admin.rpc("set_booking_payment_link_details", {
       p_booking_id: bookingId,
       p_payment_link_id: paymentLink.id,
-      p_razorpay_order_id: razorpayOrderId,
+      p_razorpay_order_id: typeof paymentLink.order_id === "string" ? paymentLink.order_id : null,
     });
     if (linkError) {
       await fetch(`https://api.razorpay.com/v1/payment_links/${encodeURIComponent(paymentLink.id)}/cancel`, {
