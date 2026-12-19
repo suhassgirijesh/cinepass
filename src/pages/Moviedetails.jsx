@@ -9,21 +9,21 @@ import {
   Play,
   Sparkles,
   X,
-  ExternalLink,
 } from "lucide-react";
-import { MOVIES, THEATERS } from "../data/mockdata";
+import { MOVIE_EDITORIAL } from "../data/mockdata";
 import { supabase } from "../supabaseClient";
 import { formatShowDate, formatShowTime, formatScheduleTime, showBookingStatus } from "../utils/showSchedule";
 
-export default function MovieDetails({ selectedCity }) {
+export default function MovieDetails() {
   const { id } = useParams();
   const navigate = useNavigate();
 
-  const movie = MOVIES.find((m) => m.id === id) || MOVIES[0];
+  const movieTitle = id === "0" ? MOVIE_EDITORIAL.title : id || "";
+  const movieDetails = movieTitle === MOVIE_EDITORIAL.title ? MOVIE_EDITORIAL : {};
+  const movie = { ...movieDetails, id: encodeURIComponent(movieTitle), title: movieTitle, genre: movieDetails.genre || [] };
   const [selectedDate, setSelectedDate] = useState("");
   const [isTeaserOpen, setIsTeaserOpen] = useState(false);
-  const [activeMapTheater, setActiveMapTheater] = useState(null);
-  const [ticketPrice, setTicketPrice] = useState(THEATERS[0]?.price || 150);
+  const [ticketPrice, setTicketPrice] = useState(null);
   const [showSchedule, setShowSchedule] = useState([]);
   const [scheduleLoaded, setScheduleLoaded] = useState(false);
   const [scheduleNow, setScheduleNow] = useState(0);
@@ -42,10 +42,20 @@ export default function MovieDetails({ selectedCity }) {
       setScheduleLoaded(true);
     };
     fetchSchedule();
-    const timer = window.setInterval(fetchSchedule, 30000);
+    const channel = supabase
+      .channel(`movie-show-schedule-${encodeURIComponent(movie.title)}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "shows" }, fetchSchedule)
+      .subscribe();
+    window.addEventListener("focus", fetchSchedule);
     const clock = window.setInterval(() => setScheduleNow(Date.now()), 15000);
     const clockStart = window.setTimeout(() => setScheduleNow(Date.now()), 0);
-    return () => { active = false; window.clearInterval(timer); window.clearInterval(clock); window.clearTimeout(clockStart); };
+    return () => {
+      active = false;
+      window.removeEventListener("focus", fetchSchedule);
+      supabase.removeChannel(channel);
+      window.clearInterval(clock);
+      window.clearTimeout(clockStart);
+    };
   }, [movie.title]);
 
   const showDates = [...new Set(showSchedule.map((show) => show.show_date))].sort();
@@ -79,25 +89,25 @@ export default function MovieDetails({ selectedCity }) {
     };
 
     fetchTicketPrice();
-    const priceRefreshTimer = window.setInterval(fetchTicketPrice, 15000);
+    const channel = supabase
+      .channel("movie-details-ticket-price")
+      .on("postgres_changes", { event: "*", schema: "public", table: "ticket_pricing" }, fetchTicketPrice)
+      .subscribe();
     window.addEventListener("focus", fetchTicketPrice);
     document.addEventListener("visibilitychange", refreshWhenVisible);
 
     return () => {
       active = false;
-      window.clearInterval(priceRefreshTimer);
+      supabase.removeChannel(channel);
       window.removeEventListener("focus", fetchTicketPrice);
       document.removeEventListener("visibilitychange", refreshWhenVisible);
     };
   }, []);
 
-  const cityTheaters = THEATERS.filter(
-    (t) => !selectedCity || t.city.toLowerCase() === selectedCity.toLowerCase()
-  );
-  const availableTheaters = cityTheaters.length > 0 ? cityTheaters : THEATERS;
   const theatersToShow = [...new Set(showSchedule.filter((show) => show.show_date === effectiveSelectedDate).map((show) => show.theater_name))]
     .map((name) => ({
-      ...(availableTheaters.find((theater) => theater.name === name) || { name, location: name }),
+      name,
+      location: name,
       shows: showSchedule.filter((show) => show.show_date === effectiveSelectedDate && show.theater_name === name),
     }));
 
@@ -118,7 +128,7 @@ export default function MovieDetails({ selectedCity }) {
     });
   };
 
-  if (!movie) {
+  if (!movie.title) {
     return (
       <div className="min-h-screen bg-black text-white flex items-center justify-center">
         <p className="text-zinc-400">Movie not found.</p>
@@ -129,6 +139,9 @@ export default function MovieDetails({ selectedCity }) {
   const autoplayTrailerUrl = movie.trailerUrl
     ? `${movie.trailerUrl}${movie.trailerUrl.includes("?") ? "&" : "?"}autoplay=1`
     : "";
+  const firstBookableShow = theatersToShow
+    .flatMap((theater) => theater.shows.map((show) => ({ theater, show })))
+    .find(({ show }) => showBookingStatus(show) === "open");
 
   return (
     <div className="min-h-screen bg-black text-white pb-20 overflow-x-hidden">
@@ -172,21 +185,13 @@ export default function MovieDetails({ selectedCity }) {
 
           <div className="flex flex-col md:flex-row items-center md:items-end gap-8">
             {/* Keep the poster's original proportions and show the complete artwork. */}
-            <div className="relative w-72 sm:w-80 md:w-[420px] shrink-0 self-center overflow-hidden rounded-2xl border-2 border-[#DC1C24]/50 bg-black shadow-[0_20px_60px_rgba(0,0,0,0.95)]">
-              <img
-                src={movie.poster}
-                alt={movie.title}
-                className="block h-auto w-full"
-              />
+            <div className="relative flex min-h-80 w-72 shrink-0 items-center justify-center overflow-hidden rounded-2xl border-2 border-[#DC1C24]/50 bg-zinc-950 p-6 text-center shadow-[0_20px_60px_rgba(0,0,0,0.95)] sm:w-80 md:min-h-[28rem] md:w-[420px]">
+              {movie.poster ? <img src={movie.poster} alt={movie.title} className="absolute inset-0 block h-full w-full object-contain" /> : <h2 className="break-words text-3xl font-black text-white">{movie.title}</h2>}
               <button
                 type="button"
-                onClick={() =>
-                  handleSelectTime(
-                    theatersToShow[0],
-                    theatersToShow[0]?.timings?.[0] || "02:10 PM"
-                  )
-                }
-                className="absolute top-2.5 right-2.5 bg-[#DC1C24] hover:bg-[#EF232C] text-white text-[11px] font-bold px-3 py-1.5 rounded-full shadow-lg shadow-black/80 flex items-center gap-1 transition cursor-pointer"
+                disabled={!firstBookableShow || ticketPrice === null}
+                onClick={() => firstBookableShow && handleSelectTime(firstBookableShow.theater, firstBookableShow.show)}
+                className="absolute right-2.5 top-2.5 flex items-center gap-1 rounded-full bg-[#DC1C24] px-3 py-1.5 text-[11px] font-bold text-white shadow-lg shadow-black/80 transition hover:bg-[#EF232C] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Ticket className="w-3 h-3" />
                 <span>Book Now</span>
@@ -236,20 +241,12 @@ export default function MovieDetails({ selectedCity }) {
                   {showDates.length ? formatShowDate(showDates[0]) : scheduleLoaded ? "Showtimes coming soon" : "Loading showtimes…"}
                 </span>
                 {theatersToShow[0] && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveMapTheater(theatersToShow[0])}
-                    title="View theatre on Google Maps"
-                    className="inline-flex items-center gap-1.5 text-zinc-200 hover:text-white transition cursor-pointer group"
-                  >
+                  <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(theatersToShow[0].name)}`} target="_blank" rel="noopener noreferrer" title="View theatre on Google Maps" className="inline-flex items-center gap-1.5 text-zinc-200 hover:text-white transition group">
                     <MapPin className="w-4 h-4 text-[#DC1C24]" />
                     <span className="group-hover:underline underline-offset-4">
                       {theatersToShow[0].name}
                     </span>
-                    <span className="w-5 h-5 rounded-full border border-white/25 group-hover:border-[#DC1C24] group-hover:bg-[#DC1C24]/20 flex items-center justify-center text-[10px] font-bold text-zinc-300 group-hover:text-white transition">
-                      i
-                    </span>
-                  </button>
+                  </a>
                 )}
               </div>
 
@@ -260,9 +257,7 @@ export default function MovieDetails({ selectedCity }) {
                   className="bg-[#DC1C24] hover:bg-[#EF232C] text-white font-bold text-sm px-7 py-3.5 rounded-xl shadow-lg shadow-[#DC1C24]/30 inline-flex items-center gap-2 transition"
                 >
                   <Ticket className="w-4 h-4" />
-                  <span>
-                    Book Tickets • ₹{ticketPrice}
-                  </span>
+                  <span>{ticketPrice === null ? "Loading ticket price…" : `Book Tickets • ₹${ticketPrice}`}</span>
                 </a>
 
                 {movie.trailerUrl && (
@@ -284,7 +279,7 @@ export default function MovieDetails({ selectedCity }) {
       {/* Main Content Container */}
       <div className="max-w-7xl mx-auto px-4 mt-8 space-y-12">
         {/* About the Movie */}
-        <section className="space-y-3">
+        {movie.synopsis && <section className="space-y-3">
           <h2 className="text-xl font-extrabold tracking-wide text-white flex items-center gap-2.5">
             <span className="w-1.5 h-6 rounded-full bg-[#DC1C24]" />
             <span>About the Movie</span>
@@ -292,7 +287,7 @@ export default function MovieDetails({ selectedCity }) {
           <p className="text-zinc-300 text-sm sm:text-base leading-relaxed max-w-4xl">
             {movie.synopsis}
           </p>
-        </section>
+        </section>}
 
         {/* Showtimes & Theatre Selection */}
         <section
@@ -335,10 +330,10 @@ export default function MovieDetails({ selectedCity }) {
 
           {/* Theater Cards */}
           <div className="space-y-4">
-            {scheduleLoaded && !showSchedule.length && <p className="border border-white/10 bg-zinc-950 p-5 text-sm text-zinc-400">No showtimes are currently listed. Please check back later.</p>}
+            {scheduleLoaded && !theatersToShow.length && <p className="border border-white/10 bg-zinc-950 p-5 text-sm text-zinc-400">No showtimes are currently listed. Please check back later.</p>}
             {theatersToShow.map((theater) => (
               <div
-                key={theater.id}
+                key={theater.name}
                 className="rounded-2xl bg-zinc-950 border border-white/10 hover:border-[#DC1C24]/40 p-5 sm:p-6 transition flex flex-col lg:flex-row lg:items-center justify-between gap-6"
               >
                 <div className="space-y-1.5">
@@ -347,37 +342,16 @@ export default function MovieDetails({ selectedCity }) {
                     <h3 className="text-lg font-extrabold text-white">
                       {theater.name}
                     </h3>
-                    {theater.mapEmbedUrl && (
-                      <button
-                        type="button"
-                        onClick={() => setActiveMapTheater(theater)}
-                        title="View Theatre Location on Google Maps"
-                        aria-label={`View ${theater.name} on Google Maps`}
-                        className="w-6 h-6 rounded-full border border-white/25 hover:border-[#DC1C24] bg-black hover:bg-[#DC1C24]/20 text-zinc-300 hover:text-white flex items-center justify-center transition cursor-pointer shrink-0"
-                      >
-                        <MapPin className="w-3.5 h-3.5 text-[#DC1C24]" />
-                      </button>
-                    )}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() =>
-                      theater.mapEmbedUrl && setActiveMapTheater(theater)
-                    }
-                    className="text-xs sm:text-sm text-zinc-400 hover:text-zinc-200 flex items-center gap-1.5 transition cursor-pointer"
-                  >
+                  <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(theater.name)}`} target="_blank" rel="noopener noreferrer" className="text-xs sm:text-sm text-zinc-400 hover:text-zinc-200 flex items-center gap-1.5 transition">
                     <MapPin className="w-4 h-4 text-[#DC1C24]" />
                     <span>{theater.location}</span>
-                    {theater.mapEmbedUrl && (
-                      <span className="text-[11px] text-[#EF232C] font-semibold ml-1">
-                        • View Map
-                      </span>
-                    )}
-                  </button>
+                    <span className="text-[11px] text-[#EF232C] font-semibold ml-1">• View Map</span>
+                  </a>
 
                   <p className="text-xs text-emerald-400 font-medium pt-0.5">
-                    ● M-Ticket Available • ₹{ticketPrice} per ticket
+                    ● M-Ticket Available • {ticketPrice === null ? "Loading price…" : `₹${ticketPrice} per ticket`}
                   </p>
                 </div>
 
@@ -396,7 +370,7 @@ export default function MovieDetails({ selectedCity }) {
                         {formatShowTime(show.show_time)}
                       </span>
                       <span className="block text-[10px] uppercase tracking-wider text-zinc-400 group-hover:text-white/90 mt-0.5">
-                        {bookingStatus === "open" ? `${show.format} • ₹${ticketPrice}` : bookingStatus === "upcoming" ? `Bookings open ${formatScheduleTime(show.booking_opens_at, true)}` : "Bookings closed"}
+                      {bookingStatus === "open" ? `${show.format} • ${ticketPrice === null ? "Loading price…" : `₹${ticketPrice}`}` : bookingStatus === "upcoming" ? `Bookings open ${formatScheduleTime(show.booking_opens_at, true)}` : "Bookings closed"}
                       </span>
                     </button>;
                   })}
@@ -523,67 +497,6 @@ export default function MovieDetails({ selectedCity }) {
         </div>
       )}
 
-      {/* Theatre Location Google Map Popup Modal */}
-      {activeMapTheater && activeMapTheater.mapEmbedUrl && (
-        <div
-          onClick={() => setActiveMapTheater(null)}
-          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-2xl rounded-2xl overflow-hidden bg-zinc-950 border border-[#DC1C24]/50 shadow-[0_25px_80px_rgba(220,28,36,0.35)]"
-          >
-            {/* Modal Header */}
-            <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-white/10 bg-black">
-              <div className="flex items-center gap-2 min-w-0">
-                <MapPin className="w-4 h-4 text-[#DC1C24] shrink-0" />
-                <div className="truncate">
-                  <h3 className="text-sm font-bold text-white truncate">
-                    {activeMapTheater.name}
-                  </h3>
-                  <p className="text-[11px] text-zinc-400 truncate">
-                    {activeMapTheater.location}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                {activeMapTheater.mapLink && (
-                  <a
-                    href={activeMapTheater.mapLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-white bg-[#DC1C24] hover:bg-[#EF232C] px-3 py-1.5 rounded-full transition"
-                  >
-                    <span>Directions</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setActiveMapTheater(null)}
-                  aria-label="Close map"
-                  className="w-8 h-8 rounded-full bg-white/10 hover:bg-[#DC1C24] text-white flex items-center justify-center transition cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            {/* Embedded Google Map */}
-            <div className="relative w-full aspect-[4/3] sm:aspect-video bg-black">
-              <iframe
-                src={activeMapTheater.mapEmbedUrl}
-                title={`${activeMapTheater.name} Location Map`}
-                className="w-full h-full border-0"
-                allowFullScreen
-                loading="lazy"
-                referrerPolicy="no-referrer-when-downgrade"
-              />
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

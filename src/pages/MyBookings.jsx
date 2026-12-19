@@ -10,7 +10,7 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { supabase } from "../supabaseClient";
-import { MOVIES } from "../data/mockdata";
+import { MOVIE_EDITORIAL } from "../data/mockdata";
 import { QRCodeSVG } from "qrcode.react";
 
 export default function MyBookings({ user }) {
@@ -97,13 +97,10 @@ export default function MyBookings({ user }) {
         const grouped = Object.values(
           data.reduce((acc, row) => {
             if (!acc[row.booking_id]) {
-              const matchedMovie = MOVIES.find(
-                (m) => m.title === row.movie_title
-              );
               acc[row.booking_id] = {
                 id: row.booking_id,
                 movieTitle: row.movie_title,
-                poster: matchedMovie?.poster || MOVIES[0]?.poster,
+                poster: row.movie_title === MOVIE_EDITORIAL.title ? MOVIE_EDITORIAL.poster : null,
                 theaterName: row.theater_name,
                 date: row.show_date,
                 time: row.show_time,
@@ -230,7 +227,7 @@ export default function MyBookings({ user }) {
               No tickets booked under this account yet.
             </p>
             <p className="text-xs text-zinc-500 mt-1">
-              Select a showtime for C.O.D.E to book your seats!
+              Choose a film from the currently listed shows to book seats.
             </p>
           </div>
         ) : (
@@ -240,13 +237,7 @@ export default function MyBookings({ user }) {
                 key={ticket.id}
                 className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden flex flex-col sm:flex-row shadow-xl"
               >
-                <img
-                  src={ticket.poster}
-                  alt={ticket.movieTitle}
-                  loading="lazy"
-                  decoding="async"
-                  className="w-36 h-auto self-center object-contain sm:self-auto"
-                />
+                {ticket.poster ? <img src={ticket.poster} alt={ticket.movieTitle} loading="lazy" decoding="async" className="w-36 h-auto self-center object-contain sm:self-auto" /> : <div aria-hidden="true" className="flex min-h-40 w-full items-center justify-center bg-black px-4 text-center text-xl font-black text-zinc-500 sm:w-36">{ticket.movieTitle}</div>}
                 <div className="p-5 flex-1 flex flex-col justify-between gap-4">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>

@@ -17,7 +17,6 @@ import {
   XCircle,
 } from "lucide-react";
 import { supabase } from "../supabaseClient";
-import { MOVIES, SHOW_DATES, THEATERS } from "../data/mockdata";
 import { dateTimeInputToIso, dateTimeInputValue, formatShowDateLong, formatScheduleTime, formatShowTime, toTimeInputValue } from "../utils/showSchedule";
 import TicketScanner from "../components/TicketScanner";
 
@@ -38,25 +37,25 @@ export default function AdminDashboard({ user }) {
   const [allBookings, setAllBookings] = useState([]);
   const [searchTerm, setSearchTerm] = useState("");
   const [loadingData, setLoadingData] = useState(true);
-  const [ticketPrice, setTicketPrice] = useState("150");
+  const [ticketPrice, setTicketPrice] = useState("");
   const [savingPrice, setSavingPrice] = useState(false);
   const [seatBlocks, setSeatBlocks] = useState([]);
   const [showSchedules, setShowSchedules] = useState([]);
   const [editingShowId, setEditingShowId] = useState(null);
   const [savingShow, setSavingShow] = useState(false);
   const [showForm, setShowForm] = useState({
-    movie_title: MOVIES[0]?.title || "",
-    theater_name: THEATERS[0]?.name || "",
-    show_date: SHOW_DATES[0]?.id || "",
+    movie_title: "",
+    theater_name: "",
+    show_date: "",
     show_time: "",
     format: "2D • Digital",
     booking_opens_at: "",
     booking_closes_at: "",
   });
-  const [blockMovie, setBlockMovie] = useState(MOVIES[0]?.title || "");
-  const [blockTheater, setBlockTheater] = useState(THEATERS[0]?.name || "");
-  const [blockDate, setBlockDate] = useState(SHOW_DATES[0]?.id || "");
-  const [blockTime, setBlockTime] = useState(THEATERS[0]?.timings?.[0] || "");
+  const [blockMovie, setBlockMovie] = useState("");
+  const [blockTheater, setBlockTheater] = useState("");
+  const [blockDate, setBlockDate] = useState("");
+  const [blockTime, setBlockTime] = useState("");
   const [blockSeat, setBlockSeat] = useState("");
   const [savingBlock, setSavingBlock] = useState(false);
   const [releasingBlockKey, setReleasingBlockKey] = useState(null);
@@ -112,6 +111,12 @@ export default function AdminDashboard({ user }) {
     fetchAllBookings();
     fetchAdminControls();
 
+    const controlsChannel = supabase
+      .channel("admin-live-show-controls")
+      .on("postgres_changes", { event: "*", schema: "public", table: "shows" }, fetchAdminControls)
+      .on("postgres_changes", { event: "*", schema: "public", table: "ticket_pricing" }, fetchAdminControls)
+      .subscribe();
+
     const channel = supabase
       .channel("admin-live-bookings")
       .on(
@@ -133,6 +138,7 @@ export default function AdminDashboard({ user }) {
 
     return () => {
       supabase.removeChannel(channel);
+      supabase.removeChannel(controlsChannel);
     };
   }, [isAdmin]);
 
@@ -141,9 +147,9 @@ export default function AdminDashboard({ user }) {
   const resetShowForm = () => {
     setEditingShowId(null);
     setShowForm({
-      movie_title: MOVIES[0]?.title || "",
-      theater_name: THEATERS[0]?.name || "",
-      show_date: SHOW_DATES[0]?.id || "",
+      movie_title: "",
+      theater_name: "",
+      show_date: "",
       show_time: "",
       format: "2D • Digital",
       booking_opens_at: "",
@@ -473,7 +479,7 @@ export default function AdminDashboard({ user }) {
               ● Live Box Office Feed
             </span>
             <h1 className="text-2xl font-extrabold mt-0.5">
-              CinePass Admin Dashboard — Code
+              CinePass Admin Dashboard
             </h1>
           </div>
 
@@ -593,12 +599,8 @@ export default function AdminDashboard({ user }) {
             {editingShowId && <button type="button" onClick={resetShowForm} className="text-xs text-zinc-400 hover:text-white">Cancel edit</button>}
           </div>
           <form onSubmit={saveShow} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <select required value={showForm.movie_title} onChange={(event) => setShowForm((form) => ({ ...form, movie_title: event.target.value }))} className="min-w-0 border border-zinc-700 bg-black px-3 py-2 text-sm text-white outline-none focus:border-[#ff1736]" aria-label="Movie">
-              {MOVIES.map((movie) => <option key={movie.id} value={movie.title}>{movie.title}</option>)}
-            </select>
-            <select required value={showForm.theater_name} onChange={(event) => setShowForm((form) => ({ ...form, theater_name: event.target.value }))} className="min-w-0 border border-zinc-700 bg-black px-3 py-2 text-sm text-white outline-none focus:border-[#ff1736]" aria-label="Theatre">
-              {THEATERS.map((theater) => <option key={theater.id} value={theater.name}>{theater.name}</option>)}
-            </select>
+            <input required maxLength={160} value={showForm.movie_title} onChange={(event) => setShowForm((form) => ({ ...form, movie_title: event.target.value }))} placeholder="Movie title" className="min-w-0 border border-zinc-700 bg-black px-3 py-2 text-sm text-white placeholder:text-zinc-600 outline-none focus:border-[#ff1736]" aria-label="Movie title" />
+            <input required maxLength={160} value={showForm.theater_name} onChange={(event) => setShowForm((form) => ({ ...form, theater_name: event.target.value }))} placeholder="Theatre name" className="min-w-0 border border-zinc-700 bg-black px-3 py-2 text-sm text-white placeholder:text-zinc-600 outline-none focus:border-[#ff1736]" aria-label="Theatre name" />
             <label className="text-[10px] text-zinc-500">Show date<input required type="date" value={showForm.show_date} onChange={(event) => setShowForm((form) => ({ ...form, show_date: event.target.value }))} className="mt-1 block w-full border border-zinc-700 bg-black px-3 py-2 text-sm text-white" /></label>
             <label className="text-[10px] text-zinc-500">Show time<input required type="time" value={showForm.show_time} onChange={(event) => setShowForm((form) => ({ ...form, show_time: event.target.value }))} className="mt-1 block w-full border border-zinc-700 bg-black px-3 py-2 text-sm text-white" /></label>
             <input value={showForm.format} onChange={(event) => setShowForm((form) => ({ ...form, format: event.target.value }))} placeholder="Format (e.g. 2D • Digital)" maxLength={80} className="min-w-0 border border-zinc-700 bg-black px-3 py-2 text-sm text-white placeholder:text-zinc-600" aria-label="Show format" />

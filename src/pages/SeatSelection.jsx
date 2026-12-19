@@ -26,7 +26,7 @@ export default function SeatSelection({ user }) {
   const [selectedSeats, setSelectedSeats] = useState([]);
   const [bookedSeats, setBookedSeats] = useState([]);
   const [seatAvailabilityStatus, setSeatAvailabilityStatus] = useState("loading");
-  const [pricePaise, setPricePaise] = useState(Math.round(Number(state?.price || 150) * 100));
+  const [pricePaise, setPricePaise] = useState(0);
   const [customerName, setCustomerName] = useState(user?.user_metadata?.full_name || "");
   const [showPayment, setShowPayment] = useState(false);
   const [pendingCheckout, setPendingCheckout] = useState(null);
@@ -48,6 +48,7 @@ export default function SeatSelection({ user }) {
   } : null);
   const bookingStatus = showBookingStatus(activeShow, scheduleNow || undefined);
   const canBook = Boolean(state?.showId) && bookingStatus === "open";
+  const canSelectSeats = canBook && pricePaise > 0;
 
   const effectivePrice = pricePaise / 100;
 
@@ -72,7 +73,7 @@ export default function SeatSelection({ user }) {
 
     const fetchBookedSeats = async () => {
       try {
-        const [{ data, error }, { data: pricing }] = await Promise.all([
+        const [{ data, error }, { data: pricing, error: pricingError }] = await Promise.all([
           supabase.rpc("get_show_booked_seats", {
             p_movie_title: movie.title,
             p_theater_name: theater.name,
@@ -89,7 +90,7 @@ export default function SeatSelection({ user }) {
           return;
         }
 
-        if (pricing && Number.isSafeInteger(Number(pricing.price_paise))) {
+        if (!pricingError && pricing && Number.isSafeInteger(Number(pricing.price_paise))) {
           setPricePaise(Number(pricing.price_paise));
         }
 
@@ -160,7 +161,7 @@ export default function SeatSelection({ user }) {
   }
 
   const toggleSeat = (seatId) => {
-    if (!canBook) return;
+    if (!canSelectSeats) return;
     if (seatAvailabilityStatus !== "ready") return;
     if (bookedSeats.includes(seatId)) return;
     if (!selectedSeats.includes(seatId) && selectedSeats.length >= 10) {
@@ -185,6 +186,10 @@ export default function SeatSelection({ user }) {
       alert("Seat availability could not be confirmed. Please wait a moment and try again.");
       return;
     }
+    if (pricePaise <= 0) {
+      alert("The current ticket price is still loading. Please wait a moment and try again.");
+      return;
+    }
     if (!user) {
       alert("Please sign in with Google before booking seats.");
       return;
@@ -207,7 +212,7 @@ export default function SeatSelection({ user }) {
     const seatId = `${rowLetter}${col}`;
     const isBooked = bookedSeats.includes(seatId);
     const isSelected = selectedSeats.includes(seatId);
-    const isUnavailable = isBooked || !canBook || seatAvailabilityStatus !== "ready";
+    const isUnavailable = isBooked || !canSelectSeats || seatAvailabilityStatus !== "ready";
 
     return (
       <button
@@ -216,12 +221,12 @@ export default function SeatSelection({ user }) {
         disabled={isUnavailable}
         onClick={() => toggleSeat(seatId)}
         title={`Seat ${seatId}`}
-        aria-label={`Seat ${seatId}${isBooked ? ", unavailable" : !canBook ? ", booking closed" : seatAvailabilityStatus === "loading" ? ", checking availability" : seatAvailabilityStatus === "error" ? ", availability could not be confirmed" : isSelected ? ", selected" : ", available"}`}
+        aria-label={`Seat ${seatId}${isBooked ? ", unavailable" : !canBook ? ", booking closed" : pricePaise <= 0 ? ", loading ticket price" : seatAvailabilityStatus === "loading" ? ", checking availability" : seatAvailabilityStatus === "error" ? ", availability could not be confirmed" : isSelected ? ", selected" : ", available"}`}
         aria-pressed={isSelected}
         className={`h-8 w-8 text-[11px] font-semibold rounded transition touch-manipulation ${
           isBooked
             ? "bg-zinc-800 text-zinc-600 cursor-not-allowed"
-            : !canBook || seatAvailabilityStatus !== "ready"
+            : !canSelectSeats || seatAvailabilityStatus !== "ready"
             ? "bg-zinc-900 text-zinc-600 cursor-not-allowed"
             : isSelected
             ? "bg-[#DC1C24] text-white shadow-md shadow-[#DC1C24]/30 cursor-pointer"
@@ -258,7 +263,7 @@ export default function SeatSelection({ user }) {
             <span className="text-xs font-semibold bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 px-3 py-1 rounded-full">
               {seatAvailabilityStatus === "ready" ? availableCount : "—"} / 86 Left
             </span>
-            <span className="text-xs font-semibold bg-[#DC1C24]/15 border border-[#DC1C24]/30 text-[#EF232C] px-3 py-1 rounded-full">₹{effectivePrice} / ticket</span>
+            <span className="text-xs font-semibold bg-[#DC1C24]/15 border border-[#DC1C24]/30 text-[#EF232C] px-3 py-1 rounded-full">{pricePaise > 0 ? `₹${effectivePrice} / ticket` : "Loading price…"}</span>
           </div>
         </div>
       </div>
@@ -270,6 +275,7 @@ export default function SeatSelection({ user }) {
       )}
 
       {!canBook && <p role="status" className="mx-auto mt-4 w-full max-w-5xl border border-amber-500/30 bg-amber-950/30 px-4 py-3 text-sm text-amber-100">{bookingStatus === "upcoming" ? `Bookings open ${formatScheduleTime(activeShow?.booking_opens_at, true)}.` : bookingStatus === "inactive" ? "This show is no longer available for booking." : "Bookings for this show are closed."}</p>}
+      {canBook && pricePaise <= 0 && <p role="status" className="mx-auto mt-4 w-full max-w-5xl border border-white/10 bg-zinc-950 px-4 py-3 text-sm text-zinc-300">Loading the current ticket price…</p>}
       {seatAvailabilityStatus === "loading" && <p role="status" className="mx-auto mt-4 w-full max-w-5xl border border-white/10 bg-zinc-950 px-4 py-3 text-sm text-zinc-300">Checking seat availability…</p>}
       {seatAvailabilityStatus === "error" && <p role="alert" className="mx-auto mt-4 w-full max-w-5xl border border-red-500/30 bg-red-950/30 px-4 py-3 text-sm text-red-200">We couldn’t verify which seats are available. Booking is paused while we reconnect. This page will retry automatically.</p>}
 

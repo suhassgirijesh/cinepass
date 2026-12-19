@@ -1,7 +1,5 @@
 import codePoster from "../assets/optimized/CODE 2000 3000.webp";
 import codeBanner from "../assets/optimized/CODE banner.webp";
-import code2Img from "../assets/optimized/code 2.webp";
-import internationalPoster from "../assets/optimized/Untitled-2.webp";
 
 // Character and promo poster gallery
 import arjunPoster from "../assets/optimized/sliding/Arjun english.webp";
@@ -36,23 +34,14 @@ import benakeshImg from "../assets/optimized/Actors/benakesh.webp";
 // Note: Rename "WhatsApp Image 2026-12-14 at 2.10....jpeg" to "prajwal.jpeg" in src/assets/Actors/ for a clean import
 import prajwalImg from "../assets/optimized/Actors/prajwal.webp";
 
-export const CITIES = ["Bengaluru"];
-
-export const MOVIES = [
-  {
-    id: "0",
+export const MOVIE_EDITORIAL = {
     title: "C.O.D.E",
     genre: ["Suspense", "Thriller"],
     language: "Kannada",
     duration: "50 mins",
-    rating: "9.8/10",
-    votes: "150.0K",
-    releaseDate: "26 Dec 2026",
     certificate: "U/A",
     poster: codePoster,
     banner: codeBanner,
-    nowShowingPoster: code2Img,
-    internationalPoster: internationalPoster,
     trailerUrl: "https://www.youtube.com/embed/OBk6c1FMH-I?si=IYge7yt6yO2hmHbj",
     gallery: [
       arjunPoster,
@@ -151,29 +140,5 @@ export const MOVIES = [
         image: benakeshImg,
       },
     ],
-  },
-];
-
-export const SHOW_DATES = [
-  { id: "2026-12-26", label: "Sat, 26 Dec", fullDate: "26 Dec 2026" },
-];
-
-export const THEATERS = [
-  {
-    id: "t1",
-    name: "SRV Theatre, Malleshwaram",
-    city: "Bengaluru",
-    location: "Malleshwaram, Bengaluru",
-    mapEmbedUrl:
-      "https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3887.4689666323547!2d77.56552147507685!3d13.005780487312752!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x3bae162c0410320f%3A0xf49e38949c6f28c1!2sSRV%20preview%20Theatre!5e0!3m2!1sen!2sin!4v1797192022235!5m2!1sen!2sin",
-    mapLink:
-      "https://www.google.com/maps/search/?api=1&query=SRV+Preview+Theatre+Malleshwaram+Bengaluru",
-    timings: ["02:10 PM", "03:30 PM"],
-    price: 150,
-    shows: [
-      { id: "show-1", time: "02:10 PM", format: "2D • Digital", price: 150 },
-      { id: "show-2", time: "03:30 PM", format: "2D • Digital", price: 150 },
-    ],
-  },
-];
+};
 

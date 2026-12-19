@@ -44,9 +44,9 @@ export default function Navbar({ selectedCity, user }) {
               Home
             </Link>
             <Link
-              to="/movie/0"
+              to="/#movies"
               className={`transition ${
-                isActive("/movie/0")
+                isActive("/")
                   ? "text-[#ff5368]"
                   : "text-zinc-400 hover:text-white"
               }`}
