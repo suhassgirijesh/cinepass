@@ -13,6 +13,7 @@ export default function Home({ selectedCity }) {
     : featuredMovie?.poster ? [featuredMovie.poster] : [], [featuredMovie]);
   const [activePoster, setActivePoster] = useState(0);
   const [showSchedule, setShowSchedule] = useState([]);
+  const [scheduleLoaded, setScheduleLoaded] = useState(false);
   const activePosterRef = useRef(0);
   const theater = THEATERS.find(
     (item) => !selectedCity || item.city.toLowerCase() === selectedCity.toLowerCase()
@@ -25,7 +26,14 @@ export default function Home({ selectedCity }) {
     let active = true;
     const fetchSchedule = async () => {
       const { data, error } = await supabase.from("shows").select("show_date,theater_name,show_time").eq("movie_title", featuredMovie.title).eq("is_active", true).order("show_date").order("show_time");
-      if (!error && active) setShowSchedule(data || []);
+      if (!active) return;
+      if (error) {
+        console.error("Could not load the current show schedule", error);
+        setShowSchedule([]);
+      } else {
+        setShowSchedule(data || []);
+      }
+      setScheduleLoaded(true);
     };
     fetchSchedule();
     const timer = window.setInterval(fetchSchedule, 30000);
@@ -69,7 +77,7 @@ export default function Home({ selectedCity }) {
               </p>
               <p className="mt-6 max-w-lg text-base leading-7 text-zinc-400 sm:text-lg sm:leading-8">{featuredMovie.synopsis}</p>
               <div className="mt-7 flex flex-wrap items-center gap-x-7 gap-y-4 text-sm text-zinc-400">
-                <span className="inline-flex items-center gap-2"><CalendarDays className="h-4 w-4 text-[#ff233d]" />{showDate ? formatShowDateLong(showDate.show_date) : featuredMovie.releaseDate}</span>
+                <span className="inline-flex items-center gap-2"><CalendarDays className="h-4 w-4 text-[#ff233d]" />{showDate ? formatShowDateLong(showDate.show_date) : scheduleLoaded ? "Showtimes coming soon" : "Loading showtimes…"}</span>
                 {theater && <span className="inline-flex items-center gap-2"><MapPin className="h-4 w-4 text-[#ff233d]" />{theater.name}</span>}
               </div>
               <button type="button" onClick={() => navigate(`/movie/${featuredMovie.id}`)} className="mt-9 inline-flex items-center gap-3 bg-[#ff1736] px-6 py-3.5 text-sm font-bold text-white transition hover:bg-[#d90024] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#ff5368]">

@@ -2,12 +2,31 @@ import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef } from "re
 import { Routes, Route, useLocation, useNavigationType } from "react-router-dom";
 import { supabase } from "./supabaseClient";
 import Navbar from "./components/navbar";
+import AppErrorBoundary from "./components/AppErrorBoundary";
 
-const Home = lazy(() => import("./pages/home"));
-const MovieDetails = lazy(() => import("./pages/Moviedetails"));
-const SeatSelection = lazy(() => import("./pages/SeatSelection"));
-const MyBookings = lazy(() => import("./pages/MyBookings"));
-const AdminDashboard = lazy(() => import("./pages/AdminDashboard"));
+const CHUNK_RETRY_KEY = "cinepass-chunk-retry-at";
+const lazyRoute = (load) => lazy(() => load().then((module) => {
+  try { sessionStorage.removeItem(CHUNK_RETRY_KEY); } catch { /* Storage may be disabled. */ }
+  return module;
+}).catch((error) => {
+  const message = String(error?.message || error);
+  if (/failed to fetch dynamically imported module|loading chunk|chunkloaderror/i.test(message)) {
+    try {
+      const lastRetry = Number(sessionStorage.getItem(CHUNK_RETRY_KEY) || 0);
+      if (Date.now() - lastRetry > 60_000) {
+        sessionStorage.setItem(CHUNK_RETRY_KEY, String(Date.now()));
+        window.location.reload();
+      }
+    } catch { /* Fall through to the error boundary. */ }
+  }
+  throw error;
+}));
+
+const Home = lazyRoute(() => import("./pages/home"));
+const MovieDetails = lazyRoute(() => import("./pages/Moviedetails"));
+const SeatSelection = lazyRoute(() => import("./pages/SeatSelection"));
+const MyBookings = lazyRoute(() => import("./pages/MyBookings"));
+const AdminDashboard = lazyRoute(() => import("./pages/AdminDashboard"));
 
 function RouteScrollManager() {
   const location = useLocation();
@@ -124,6 +143,7 @@ export default function App() {
   }, [authReady, user]);
 
   return (
+    <AppErrorBoundary>
     <div className="min-h-screen bg-[#0B0B0D] text-white selection:bg-[#DC1C24] selection:text-white">
       <RouteScrollManager />
       <Navbar
@@ -152,5 +172,6 @@ export default function App() {
         CREATED BY EDITH
       </footer>
     </div>
+    </AppErrorBoundary>
   );
 }

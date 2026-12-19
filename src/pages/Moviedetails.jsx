@@ -11,7 +11,7 @@ import {
   X,
   ExternalLink,
 } from "lucide-react";
-import { MOVIES, SHOW_DATES, THEATERS } from "../data/mockdata";
+import { MOVIES, THEATERS } from "../data/mockdata";
 import { supabase } from "../supabaseClient";
 import { formatShowDate, formatShowTime, formatScheduleTime, showBookingStatus } from "../utils/showSchedule";
 
@@ -20,20 +20,26 @@ export default function MovieDetails({ selectedCity }) {
   const navigate = useNavigate();
 
   const movie = MOVIES.find((m) => m.id === id) || MOVIES[0];
-  const [selectedDate, setSelectedDate] = useState(
-    SHOW_DATES[0]?.id || movie?.releaseDate || "2026-12-26"
-  );
+  const [selectedDate, setSelectedDate] = useState("");
   const [isTeaserOpen, setIsTeaserOpen] = useState(false);
   const [activeMapTheater, setActiveMapTheater] = useState(null);
   const [ticketPrice, setTicketPrice] = useState(THEATERS[0]?.price || 150);
   const [showSchedule, setShowSchedule] = useState([]);
+  const [scheduleLoaded, setScheduleLoaded] = useState(false);
   const [scheduleNow, setScheduleNow] = useState(0);
 
   useEffect(() => {
     let active = true;
     const fetchSchedule = async () => {
       const { data, error } = await supabase.from("shows").select("*").eq("movie_title", movie.title).eq("is_active", true).order("show_date").order("show_time");
-      if (!error && active) setShowSchedule(data || []);
+      if (!active) return;
+      if (error) {
+        console.error("Could not load current showtimes", error);
+        setShowSchedule([]);
+      } else {
+        setShowSchedule(data || []);
+      }
+      setScheduleLoaded(true);
     };
     fetchSchedule();
     const timer = window.setInterval(fetchSchedule, 30000);
@@ -43,7 +49,7 @@ export default function MovieDetails({ selectedCity }) {
   }, [movie.title]);
 
   const showDates = [...new Set(showSchedule.map((show) => show.show_date))].sort();
-  const effectiveSelectedDate = showDates.includes(selectedDate) ? selectedDate : showDates[0] || selectedDate;
+  const effectiveSelectedDate = showDates.includes(selectedDate) ? selectedDate : showDates[0] || "";
 
   useEffect(() => {
     let active = true;
@@ -227,7 +233,7 @@ export default function MovieDetails({ selectedCity }) {
                 </span>
                 <span className="flex items-center gap-1.5">
                   <Calendar className="w-4 h-4 text-[#DC1C24]" />
-                  {movie.releaseDate}
+                  {showDates.length ? formatShowDate(showDates[0]) : scheduleLoaded ? "Showtimes coming soon" : "Loading showtimes…"}
                 </span>
                 {theatersToShow[0] && (
                   <button
@@ -306,6 +312,7 @@ export default function MovieDetails({ selectedCity }) {
 
             {/* Date Pills */}
             <div className="flex flex-wrap items-center gap-2">
+              {!scheduleLoaded && <span className="text-xs text-zinc-500">Loading show dates…</span>}
               {showDates.map((showDate) => {
                 const isActive = effectiveSelectedDate === showDate;
                 return (
@@ -328,7 +335,7 @@ export default function MovieDetails({ selectedCity }) {
 
           {/* Theater Cards */}
           <div className="space-y-4">
-            {!showSchedule.length && <p className="border border-white/10 bg-zinc-950 p-5 text-sm text-zinc-400">No showtimes are currently listed. Please check back later.</p>}
+            {scheduleLoaded && !showSchedule.length && <p className="border border-white/10 bg-zinc-950 p-5 text-sm text-zinc-400">No showtimes are currently listed. Please check back later.</p>}
             {theatersToShow.map((theater) => (
               <div
                 key={theater.id}
