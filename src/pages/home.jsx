@@ -7,19 +7,20 @@ import { formatShowDateLong, formatShowTime } from "../utils/showSchedule";
 
 export default function Home({ selectedCity }) {
   const navigate = useNavigate();
-  const [activePoster, setActivePoster] = useState(0);
+  const [posterSelection, setPosterSelection] = useState({ movieTitle: "", index: 0 });
   const [showSchedule, setShowSchedule] = useState([]);
   const [scheduleLoaded, setScheduleLoaded] = useState(false);
   const activePosterRef = useRef(0);
-  const liveMovies = [...new Set(showSchedule.map((show) => show.movie_title))].map((title) => ({
+  const liveMovies = useMemo(() => [...new Set(showSchedule.map((show) => show.movie_title))].map((title) => ({
     ...(title === MOVIE_EDITORIAL.title ? MOVIE_EDITORIAL : {}),
     id: encodeURIComponent(title),
     title,
-  }));
+  })), [showSchedule]);
   const featuredMovie = liveMovies[0];
+  const activePoster = posterSelection.movieTitle === featuredMovie?.title ? posterSelection.index : 0;
   const posters = useMemo(() => featuredMovie?.gallery?.length
     ? featuredMovie.gallery
-    : featuredMovie?.poster ? [featuredMovie.poster] : [], [featuredMovie?.title]);
+    : featuredMovie?.poster ? [featuredMovie.poster] : [], [featuredMovie]);
   const featuredShows = showSchedule.filter((show) => show.movie_title === featuredMovie?.title);
   const showDate = featuredShows[0];
   const theaterName = featuredShows[0]?.theater_name;
@@ -56,12 +57,11 @@ export default function Home({ selectedCity }) {
     const current = activePosterRef.current;
     if (current === index || index < 0 || index >= posters.length) return;
     activePosterRef.current = index;
-    setActivePoster(index);
-  }, [posters.length]);
+    setPosterSelection({ movieTitle: featuredMovie?.title || "", index });
+  }, [featuredMovie?.title, posters.length]);
 
   useEffect(() => {
     activePosterRef.current = 0;
-    setActivePoster(0);
   }, [featuredMovie?.title]);
 
   useEffect(() => {

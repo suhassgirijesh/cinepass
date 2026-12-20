@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { readLimitedBody, RequestBodyError } from "../_shared/http.ts";
 
 const ticketPageUrl = "https://cinepass.shop/bookings";
 
@@ -58,8 +59,8 @@ async function sendBookingConfirmation(supabaseAdmin: ReturnType<typeof createCl
     }),
   });
   if (!response.ok) {
-    const detail = await response.text();
-    console.error("Resend rejected the booking confirmation", response.status, detail.slice(0, 1000));
+    await response.body?.cancel();
+    console.error("Resend rejected the booking confirmation", response.status);
     throw new Error(`Resend request failed with status ${response.status}`);
   }
   const result = await response.json();
@@ -79,7 +80,7 @@ async function verifySignature(body: string, signature: string, secret: string) 
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
   try {
-    const rawBody = await req.text();
+    const rawBody = new TextDecoder().decode(await readLimitedBody(req, 256 * 1024));
     const secret = Deno.env.get("RAZORPAY_WEBHOOK_SECRET");
     const signature = req.headers.get("x-razorpay-signature") || "";
     if (!secret || !(await verifySignature(rawBody, signature, secret))) return new Response("Invalid signature", { status: 401 });
@@ -256,6 +257,7 @@ Deno.serve(async (req: Request) => {
     await sendBookingConfirmation(supabaseAdmin, order.booking_id);
     return Response.json({ received: true });
   } catch (error) {
+    if (error instanceof RequestBodyError) return new Response(error.message, { status: error.status });
     console.error("Razorpay webhook failed", error);
     return Response.json({ error: "Webhook processing failed" }, { status: 500 });
   }

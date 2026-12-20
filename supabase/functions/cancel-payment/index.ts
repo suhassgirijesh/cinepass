@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { readJsonBody, RequestBodyError } from "../_shared/http.ts";
 
 const appOrigin = "https://cinepass.shop";
 const allowedOrigins = new Set([appOrigin, "https://www.cinepass.shop", "https://cinepass-code.vercel.app"]);
@@ -43,7 +44,7 @@ Deno.serve(async (req: Request) => {
       return json({ error: "Sign in with Google to manage this checkout." }, 403);
     }
 
-    const body = await req.json();
+    const body = await readJsonBody(req);
     const bookingId = body?.bookingId;
     if (typeof bookingId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(bookingId)) {
       return json({ error: "Invalid booking reference." }, 400);
@@ -117,6 +118,7 @@ Deno.serve(async (req: Request) => {
     if (releaseError) throw releaseError;
     return json({ status: "released" });
   } catch (error) {
+    if (error instanceof RequestBodyError) return json({ error: error.message }, error.status);
     console.error("Checkout cancellation failed", error);
     return json({ error: "Could not cancel checkout." }, 500);
   }

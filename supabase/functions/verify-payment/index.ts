@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { readJsonBody, RequestBodyError } from "../_shared/http.ts";
 
 const appOrigin = "https://cinepass.shop";
 const allowedOrigins = new Set([appOrigin, "https://www.cinepass.shop", "https://cinepass-code.vercel.app"]);
@@ -57,8 +58,8 @@ async function sendBookingConfirmation(rows: any[], bookingId: string) {
     }),
   });
   if (!response.ok) {
-    const detail = await response.text();
-    console.error("Resend rejected the booking confirmation", response.status, detail.slice(0, 1000));
+    await response.body?.cancel();
+    console.error("Resend rejected the booking confirmation", response.status);
     throw new Error(`Resend request failed with status ${response.status}`);
   }
   const result = await response.json();
@@ -89,7 +90,7 @@ async function sendBookingConfirmation(rows: any[], bookingId: string) {
       return json({ error: "Sign in with Google to view tickets." }, 403);
     }
 
-    const body = await req.json();
+    const body = await readJsonBody(req);
     const bookingId = body?.bookingId;
     if (typeof bookingId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(bookingId)) {
       return json({ error: "Invalid booking reference." }, 400);
@@ -167,6 +168,7 @@ async function sendBookingConfirmation(rows: any[], bookingId: string) {
     catch (emailError) { console.error("Booking email delivery failed; a later verification can retry", emailError); }
     return json({ status: "confirmed" });
   } catch (error) {
+    if (error instanceof RequestBodyError) return json({ error: error.message }, error.status);
     console.error("Payment verification failed", error);
     return json({ error: "Could not verify the payment." }, 500);
   }

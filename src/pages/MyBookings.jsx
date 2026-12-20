@@ -141,11 +141,21 @@ export default function MyBookings({ user }) {
 
     retryTimer = setInterval(() => {
       if (document.visibilityState === "visible") fetchUserTickets();
-      }, 5000);
+    }, 30000);
+    const channel = supabase
+      .channel(`my-bookings-${user.id}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "bookings", filter: `user_id=eq.${user.id}` }, () => fetchUserTickets())
+      .subscribe();
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") fetchUserTickets();
+    };
+    document.addEventListener("visibilitychange", refreshWhenVisible);
 
     return () => {
       active = false;
       if (retryTimer) clearInterval(retryTimer);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+      supabase.removeChannel(channel);
     };
   }, [user, paymentBookingId]);
 

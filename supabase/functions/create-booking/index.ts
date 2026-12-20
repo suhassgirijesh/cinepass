@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { readJsonBody, RequestBodyError } from "../_shared/http.ts";
 
 const appOrigin = "https://cinepass.shop";
 const allowedOrigins = new Set([appOrigin, "https://www.cinepass.shop", "https://cinepass-code.vercel.app"]);
@@ -33,7 +34,7 @@ Deno.serve(async (req: Request) => {
       return Response.json({ error: "Sign in with Google to book." }, { status: 403, headers: corsHeaders });
     }
 
-    const { movieTitle, theaterName, showDate, showTime, showId, seats, customerName } = await req.json();
+    const { movieTitle, theaterName, showDate, showTime, showId, seats, customerName } = await readJsonBody(req);
     if (typeof movieTitle !== "string" || movieTitle.length > 160 || typeof theaterName !== "string" || theaterName.length > 160 || typeof customerName !== "string" || !customerName.trim() || customerName.length > 120 || typeof showDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(showDate) || typeof showTime !== "string" || showTime.length > 40 || typeof showId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(showId) || !Array.isArray(seats) || seats.length < 1 || seats.length > 10 || seats.some((seat) => typeof seat !== "string" || !/^[A-H](?:[1-9]|1[0-2])$/.test(seat)) || new Set(seats).size !== seats.length) {
       return Response.json({ error: "Invalid booking details." }, { status: 400, headers: corsHeaders });
     }
@@ -146,6 +147,7 @@ Deno.serve(async (req: Request) => {
     if (adminClient && reservationId) {
       try { await adminClient.rpc("release_booking_reservation", { p_booking_id: reservationId }); } catch { /* best-effort release */ }
     }
+    if (error instanceof RequestBodyError) return Response.json({ error: error.message }, { status: error.status, headers: corsHeaders });
     console.error("Booking creation failed", error);
     return Response.json({ error: "Could not start booking." }, { status: 500, headers: corsHeaders });
   }

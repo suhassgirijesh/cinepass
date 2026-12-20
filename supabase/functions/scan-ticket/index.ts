@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { readJsonBody, RequestBodyError } from "../_shared/http.ts";
 
 const allowedOrigins = new Set(["https://cinepass.shop", "https://www.cinepass.shop", "https://cinepass-code.vercel.app"]);
 function getCorsHeaders(origin: string | null) {
@@ -39,7 +40,7 @@ Deno.serve(async (req: Request) => {
     if (authError || !user) return json({ error: "Unauthorized" }, 401);
     if (user.app_metadata?.role !== "admin") return json({ error: "Admin access required" }, 403);
 
-    const { ticketToken } = await req.json();
+    const { ticketToken } = await readJsonBody(req, 2 * 1024);
     if (typeof ticketToken !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(ticketToken)) {
       return json({ error: "Invalid ticket code" }, 400);
     }
@@ -54,6 +55,7 @@ Deno.serve(async (req: Request) => {
     if (error) throw error;
     return json(data);
   } catch (error) {
+    if (error instanceof RequestBodyError) return json({ error: error.message }, error.status);
     console.error("Ticket scan failed", error);
     return json({ error: "Ticket scan could not be completed" }, 500);
   }

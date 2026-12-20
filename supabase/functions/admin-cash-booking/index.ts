@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { readJsonBody, RequestBodyError } from "../_shared/http.ts";
 
 const appOrigin = "https://cinepass.shop";
 const allowedOrigins = new Set([appOrigin, "https://www.cinepass.shop", "https://cinepass-code.vercel.app"]);
@@ -58,8 +59,8 @@ async function sendCashTicketEmail(rows: Record<string, unknown>[], bookingId: s
     }),
   });
   if (!response.ok) {
-    const detail = await response.text();
-    console.error("Resend rejected cash ticket email", response.status, detail.slice(0, 600));
+    await response.body?.cancel();
+    console.error("Resend rejected cash ticket email", response.status);
     throw new Error(`Email delivery failed (${response.status})`);
   }
   const result = await response.json();
@@ -89,7 +90,7 @@ Deno.serve(async (request: Request) => {
     if (user.app_metadata?.role !== "admin") return json({ error: "Admin access is required." }, 403);
 
     const admin = createClient(supabaseUrl, serviceRoleKey);
-    const body = await request.json();
+    const body = await readJsonBody(request, 8 * 1024);
 
     if (body.action === "resend") {
       const bookingId = String(body.bookingId || "");
@@ -154,6 +155,7 @@ Deno.serve(async (request: Request) => {
       return json({ bookingId, emailSent: false, totalAmount: (rows || []).reduce((sum, row) => sum + Number(row.price || 0), 0), message: "Cash booking was saved. Use Resend ticket in the admin bookings table to retry the email." });
     }
   } catch (error) {
+    if (error instanceof RequestBodyError) return json({ error: error.message }, error.status);
     console.error("Admin cash booking failed", error);
     return json({ error: "Could not complete cash booking. Please refresh and check the booking list before retrying." }, 500);
   }
