@@ -1,76 +1,30 @@
-# CinePass
+# CinePass — Book your C.O.D.E tickets
 
-CinePass is a mobile-friendly movie ticket booking site built with React, Vite, and Supabase. Customers can browse active screenings, choose seats, pay through Razorpay, and access their M-Tickets. Authorized admins can manage shows and ticket prices, block seats, record cash bookings, review bookings, and scan tickets at entry.
+Welcome to CinePass, the official online booking page for **C.O.D.E**. Find an upcoming screening, choose your seats, and keep your M-Ticket ready on your phone.
 
-## Features
+## About the movie
 
-- Live movie screenings, showtimes, and ticket prices from Supabase
-- Google sign-in and customer booking history
-- Seat selection and Razorpay payment links
-- Payment confirmation and M-Ticket QR codes
-- Admin show scheduling, booking windows, manual seat blocks, and cash bookings
-- Admin booking search, pagination, CSV export, and ticket scanning
-- Vercel Analytics and Speed Insights
+**C.O.D.E** is a Kannada suspense thriller. Every clue leads deeper into a conspiracy, and every second counts.
 
-## Requirements
+- **Language:** Kannada
+- **Genre:** Suspense · Thriller
+- **Duration:** 50 minutes
+- **Certificate:** U/A
 
-- Node.js and npm
-- A Supabase project configured for CinePass
+Watch the [C.O.D.E trailer](https://www.youtube.com/watch?v=OBk6c1FMH-I).
 
-## Run locally
+## How to book tickets
 
-1. Install dependencies:
+1. Visit [cinepass.shop](https://cinepass.shop/) and choose **C.O.D.E**.
+2. Pick an available date, theatre, and showtime.
+3. Select your available seats and continue to checkout.
+4. Sign in with Google when asked. Booking requires sign-in.
+5. Pay securely through Razorpay and wait for the payment confirmation.
+6. Find your M-Ticket under **My Tickets**. A booking confirmation is also sent to the email address on your account when email delivery is available.
+7. At the theatre, open the ticket and show its QR code to the admin for scanning. Each ticket can be scanned once.
 
-   ```bash
-   npm install
-   ```
+Showtimes, availability, and ticket prices can change. The current details shown on CinePass are the latest. Please review the booking terms shown at checkout before paying; confirmed tickets follow the refund policy displayed there.
 
-2. Create a `.env.local` file in the project root:
+## Need help?
 
-   ```env
-   VITE_SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
-   VITE_SUPABASE_PUBLISHABLE_KEY=YOUR_SUPABASE_PUBLISHABLE_KEY
-   ```
-
-   These values are used by the browser client. Keep service-role keys, Razorpay secrets, webhook secrets, and email-provider keys out of `VITE_` variables and out of the frontend.
-
-3. Start the development server:
-
-   ```bash
-   npm run dev
-   ```
-
-Vite prints the local URL in the terminal.
-
-## Available scripts
-
-| Command | Description |
-| --- | --- |
-| `npm run dev` | Start the local Vite development server |
-| `npm run build` | Create a production build in `dist/` |
-| `npm run preview` | Preview the production build locally |
-| `npm run lint` | Run ESLint |
-
-## Supabase setup
-
-The frontend reads live screening and ticket pricing data from Supabase. Database migrations are in [`supabase/migrations`](supabase/migrations). Apply pending migrations to the correct project before deploying related application changes. The `shows` and `ticket_pricing` tables must be included in the `supabase_realtime` publication for live admin and schedule updates.
-
-The booking and ticket flows also use Supabase Edge Functions in [`supabase/functions`](supabase/functions), including payment creation and verification, payment cancellation, Razorpay webhook handling, admin cash booking, and ticket scanning. Deploy functions and configure their required secrets in Supabase project settings. Do not put server secrets in this repository or in frontend environment variables.
-
-## Deployment
-
-The frontend is configured for Vercel. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in the Vercel project environment variables, then deploy. Configure Google OAuth redirect URLs and Edge Function secrets in their respective Supabase and provider dashboards.
-
-## Project layout
-
-```text
-src/
-  components/       Shared UI, navigation, payment, and ticket scanner
-  data/             Local editorial artwork and metadata for C.O.D.E
-  pages/            Home, movie details, seat selection, bookings, and admin
-  utils/            Show schedule helpers
-  supabaseClient.js Supabase browser client
-supabase/
-  functions/        Server-side booking and ticket operations
-  migrations/       Database schema and policy changes
-```
+If payment succeeds but your ticket is not visible right away, open **My Tickets** again after a short wait and check the email used to sign in. Keep your payment confirmation available when contacting the CinePass team about a booking.
