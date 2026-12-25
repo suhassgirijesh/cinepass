@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef } from "react";
-import { Routes, Route, useLocation, useNavigationType } from "react-router-dom";
+import { Routes, Route, Link, useLocation, useNavigationType } from "react-router-dom";
 import { supabase } from "./supabaseClient";
 import Navbar from "./components/navbar";
 import AppErrorBoundary from "./components/AppErrorBoundary";
@@ -27,6 +27,7 @@ const MovieDetails = lazyRoute(() => import("./pages/Moviedetails"));
 const SeatSelection = lazyRoute(() => import("./pages/SeatSelection"));
 const MyBookings = lazyRoute(() => import("./pages/MyBookings"));
 const AdminDashboard = lazyRoute(() => import("./pages/AdminDashboard"));
+const Contact = lazyRoute(() => import("./pages/Contact"));
 
 function RouteScrollManager() {
   const location = useLocation();
@@ -166,10 +167,12 @@ export default function App() {
           <Route path="/seats/:id" element={<SeatSelection user={user} />} />
           <Route path="/bookings" element={authReady ? <MyBookings user={user} /> : <div className="min-h-screen bg-black" />} />
           <Route path="/admin" element={authReady ? <AdminDashboard user={user} /> : <div className="min-h-screen bg-black" />} />
+          <Route path="/contact" element={<Contact />} />
         </Routes>
       </Suspense>
       <footer className="border-t border-white/5 px-5 py-5 text-center text-[10px] tracking-[0.2em] text-zinc-600">
-        CREATED BY EDITH
+        <Link to="/contact" className="mb-3 inline-block text-xs tracking-normal text-zinc-400 transition hover:text-[#ff5368]">Contact us</Link>
+        <div>CREATED BY EDITH</div>
       </footer>
     </div>
     </AppErrorBoundary>

@@ -63,6 +63,14 @@ export default function Navbar({ selectedCity, user }) {
             >
               My Tickets
             </Link>
+            <Link
+              to="/contact"
+              className={`transition ${
+                isActive("/contact") ? "text-[#ff5368]" : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              Contact
+            </Link>
           </nav>
 
           {/* Right Controls */}
