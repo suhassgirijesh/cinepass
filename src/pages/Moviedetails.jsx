@@ -25,6 +25,7 @@ export default function MovieDetails() {
   const [isTeaserOpen, setIsTeaserOpen] = useState(false);
   const [ticketPrice, setTicketPrice] = useState(null);
   const [showSchedule, setShowSchedule] = useState([]);
+  const [showAvailability, setShowAvailability] = useState({});
   const [scheduleLoaded, setScheduleLoaded] = useState(false);
   const [scheduleNow, setScheduleNow] = useState(0);
 
@@ -60,6 +61,49 @@ export default function MovieDetails() {
 
   const showDates = [...new Set(showSchedule.map((show) => show.show_date))].sort();
   const effectiveSelectedDate = showDates.includes(selectedDate) ? selectedDate : showDates[0] || "";
+
+  useEffect(() => {
+    if (!scheduleLoaded || !effectiveSelectedDate) return undefined;
+    let active = true;
+    let loading = false;
+    const showsForDate = showSchedule.filter((show) => show.show_date === effectiveSelectedDate);
+
+    const refreshAvailability = async () => {
+      if (!active || loading || document.visibilityState === "hidden") return;
+      loading = true;
+      try {
+        const results = await Promise.all(showsForDate.map(async (show) => {
+          const { data, error } = await supabase.rpc("get_show_booked_seats", {
+            p_movie_title: show.movie_title,
+            p_theater_name: show.theater_name,
+            p_show_date: show.show_date,
+            p_show_time: show.show_time,
+          });
+          if (error) throw error;
+          return [show.id, new Set((data || []).map((row) => row.seat)).size];
+        }));
+        if (active) setShowAvailability(Object.fromEntries(results));
+      } catch (error) {
+        console.error("Could not refresh show seat availability", error);
+      } finally {
+        loading = false;
+      }
+    };
+
+    refreshAvailability();
+    const interval = window.setInterval(refreshAvailability, 30000);
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") refreshAvailability();
+    };
+    window.addEventListener("focus", refreshAvailability);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refreshAvailability);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
+  }, [effectiveSelectedDate, scheduleLoaded, showSchedule]);
 
   useEffect(() => {
     let active = true;
@@ -359,18 +403,26 @@ export default function MovieDetails() {
                 <div className="flex flex-wrap items-center gap-3">
                   {theater.shows.map((show) => {
                     const bookingStatus = showBookingStatus(show, scheduleNow || undefined);
+                    const occupiedSeats = showAvailability[show.id] || 0;
+                    const isSoldOut = occupiedSeats >= 86;
+                    const isFillingFast = occupiedSeats > 43;
+                    const availabilityTone = isSoldOut
+                      ? "border-zinc-700 bg-zinc-900 text-zinc-400"
+                      : isFillingFast
+                        ? "border-amber-400/70 bg-amber-400/10 text-amber-300"
+                        : "border-[#DC1C24]/60 bg-black text-white";
                     return <button
                       key={show.id}
                       type="button"
-                      disabled={bookingStatus !== "open"}
+                      disabled={bookingStatus !== "open" || isSoldOut}
                       onClick={() => handleSelectTime(theater, show)}
-                      className="group px-5 py-3 rounded-xl bg-black hover:bg-[#DC1C24] border border-[#DC1C24]/60 text-white transition text-center cursor-pointer shadow-md disabled:cursor-not-allowed disabled:border-zinc-800 disabled:text-zinc-500 disabled:shadow-none disabled:hover:bg-black"
+                      className={`group px-5 py-3 rounded-xl border transition text-center shadow-md ${availabilityTone} ${bookingStatus === "open" && !isSoldOut ? "cursor-pointer hover:bg-[#DC1C24]" : "cursor-not-allowed shadow-none"}`}
                     >
-                      <span className={`block text-sm font-extrabold tracking-wide ${bookingStatus === "open" ? "text-emerald-400 group-hover:text-white" : "text-zinc-500"}`}>
+                      <span className={`block text-sm font-extrabold tracking-wide ${isSoldOut ? "text-zinc-400" : isFillingFast ? "text-amber-300 group-hover:text-white" : bookingStatus === "open" ? "text-emerald-400 group-hover:text-white" : "text-zinc-500"}`}>
                         {formatShowTime(show.show_time)}
                       </span>
-                      <span className="block text-[10px] uppercase tracking-wider text-zinc-400 group-hover:text-white/90 mt-0.5">
-                      {bookingStatus === "open" ? `${show.format} • ${ticketPrice === null ? "Loading price…" : `₹${ticketPrice}`}` : bookingStatus === "upcoming" ? `Bookings open ${formatScheduleTime(show.booking_opens_at, true)}` : "Bookings closed"}
+                      <span className={`block text-[10px] uppercase tracking-wider mt-0.5 ${isSoldOut ? "text-zinc-500" : isFillingFast ? "text-amber-200 group-hover:text-white" : "text-zinc-400 group-hover:text-white/90"}`}>
+                      {isSoldOut ? "Sold out" : bookingStatus === "open" ? `${isFillingFast ? "Filling fast • " : ""}${show.format} • ${ticketPrice === null ? "Loading price…" : `₹${ticketPrice}`}` : bookingStatus === "upcoming" ? `Bookings open ${formatScheduleTime(show.booking_opens_at, true)}` : "Bookings closed"}
                       </span>
                     </button>;
                   })}
