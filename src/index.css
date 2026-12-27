@@ -75,6 +75,23 @@ body {
   }
 }
 
+@media print {
+  @page {
+    margin: 14mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  * {
+    text-shadow: none !important;
+    box-shadow: none !important;
+  }
+}
+
 .animate-marquee-left {
   display: flex;
   width: max-content;

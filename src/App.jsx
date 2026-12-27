@@ -170,7 +170,7 @@ export default function App() {
           <Route path="/contact" element={<Contact />} />
         </Routes>
       </Suspense>
-      <footer className="border-t border-white/5 px-5 py-5 text-center text-[10px] tracking-[0.2em] text-zinc-600">
+      <footer className="border-t border-white/5 px-5 py-5 text-center text-[10px] tracking-[0.2em] text-zinc-600 print:hidden">
         <Link to="/contact" className="mb-3 inline-block text-xs tracking-normal text-zinc-400 transition hover:text-[#ff5368]">Contact us</Link>
         <div>CREATED BY EDITH</div>
       </footer>

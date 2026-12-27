@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   ShieldCheck,
   Ticket,
@@ -19,10 +19,13 @@ import {
   ChevronRight,
   LayoutDashboard,
   CalendarDays,
+  Crown,
 } from "lucide-react";
 import { supabase } from "../supabaseClient";
 import { dateTimeInputToIso, dateTimeInputValue, formatShowDateLong, formatScheduleTime, formatShowTime, toTimeInputValue } from "../utils/showSchedule";
 import TicketScanner from "../components/TicketScanner";
+import AdminVipSection from "../components/AdminVipSection";
+import { compareSeats, getSeatInputDiagnostics, groupVipBlocks, makeBlockKey, makeShowSlotKey, parseSeatList } from "../utils/seatBlocks";
 
 async function getFunctionErrorMessage(error, fallback) {
   const response = error?.context;
@@ -64,6 +67,14 @@ export default function AdminDashboard({ user }) {
   const [blockDate, setBlockDate] = useState("");
   const [blockTime, setBlockTime] = useState("");
   const [blockSeat, setBlockSeat] = useState("");
+  const [blockType, setBlockType] = useState("manual");
+  const [blockVipName, setBlockVipName] = useState("");
+  const [blockVipNotes, setBlockVipNotes] = useState("");
+  const [blockListFilter, setBlockListFilter] = useState("all");
+  const [assigningBlockKey, setAssigningBlockKey] = useState(null);
+  const [assignVipName, setAssignVipName] = useState("");
+  const [assignVipNotes, setAssignVipNotes] = useState("");
+  const [savingAssignVip, setSavingAssignVip] = useState(false);
   const [savingBlock, setSavingBlock] = useState(false);
   const [releasingBlockKey, setReleasingBlockKey] = useState(null);
   const [cashShowId, setCashShowId] = useState("");
@@ -122,6 +133,7 @@ export default function AdminDashboard({ user }) {
       .channel("admin-live-show-controls")
       .on("postgres_changes", { event: "*", schema: "public", table: "shows" }, fetchAdminControls)
       .on("postgres_changes", { event: "*", schema: "public", table: "ticket_pricing" }, fetchAdminControls)
+      .on("postgres_changes", { event: "*", schema: "public", table: "seat_blocks" }, fetchAdminControls)
       .subscribe();
 
     const channel = supabase
@@ -280,47 +292,196 @@ export default function AdminDashboard({ user }) {
     return data || [];
   };
 
+  const blockSeatsForShow = async ({
+    movieTitle,
+    theaterName,
+    showDate,
+    showTime,
+    rawSeats,
+    blockType: targetType = "manual",
+    vipName = "",
+    vipNotes = "",
+  }) => {
+    const { seats, invalidSeats } = parseSeatList(rawSeats);
+    if (invalidSeats.length > 0 || seats.length === 0) {
+      alert(
+        invalidSeats.length
+          ? `Invalid auditorium seat(s): ${invalidSeats.join(", ")}. Rows A–C have 1–12; rows D–H have 1–10.`
+          : "Enter one or more seat labels, such as A1 or D1, D2."
+      );
+      return { ok: false };
+    }
+
+    const trimmedVipName = vipName.trim();
+    const trimmedVipNotes = vipNotes.trim();
+    if (targetType === "vip") {
+      if (!trimmedVipName || trimmedVipName.length > 120) {
+        alert("Enter a VIP guest name between 1 and 120 characters.");
+        return { ok: false };
+      }
+      if (trimmedVipNotes.length > 200) {
+        alert("VIP notes must be 200 characters or fewer.");
+        return { ok: false };
+      }
+    }
+
+    const slotKey = makeShowSlotKey({
+      movie_title: movieTitle,
+      theater_name: theaterName,
+      show_date: showDate,
+      show_time: showTime,
+    });
+    const soldSet = new Set(
+      allBookings
+        .filter((booking) => makeShowSlotKey(booking) === slotKey)
+        .map((booking) => booking.seat)
+    );
+    const soldConflicts = seats.filter((seat) => soldSet.has(seat));
+    if (soldConflicts.length > 0) {
+      alert(`Seat(s) ${soldConflicts.join(", ")} are already sold for this show.`);
+      return { ok: false };
+    }
+
+    const existingForShow = new Map(
+      seatBlocks
+        .filter((block) => makeShowSlotKey(block) === slotKey)
+        .map((block) => [block.seat, block])
+    );
+
+    if (targetType === "manual") {
+      const alreadyBlocked = seats.filter((seat) => existingForShow.has(seat));
+      if (alreadyBlocked.length > 0) {
+        alert(`Seat(s) ${alreadyBlocked.join(", ")} are already blocked for this show.`);
+        return { ok: false };
+      }
+    } else {
+      const vipConflicts = seats
+        .map((seat) => existingForShow.get(seat))
+        .filter((block) => block && block.block_type === "vip");
+      if (vipConflicts.length > 0) {
+        alert(
+          `Already assigned to a VIP: ${vipConflicts.map((b) => `${b.seat} (${b.vip_name})`).join(", ")}. Edit or release them in VIP list first.`
+        );
+        return { ok: false };
+      }
+    }
+
+    const seatsToPromote = targetType === "vip"
+      ? seats.filter((seat) => existingForShow.get(seat)?.block_type === "manual")
+      : [];
+    const seatsToInsert = seats.filter((seat) => !existingForShow.has(seat));
+
+    if (seatsToInsert.length > 0) {
+      const insertRows = seatsToInsert.map((seat) => ({
+        movie_title: movieTitle,
+        theater_name: theaterName,
+        show_date: showDate,
+        show_time: showTime,
+        seat,
+        blocked_by: user.id,
+        block_type: targetType,
+        vip_name: targetType === "vip" ? trimmedVipName : null,
+        vip_notes: targetType === "vip" ? (trimmedVipNotes || null) : null,
+      }));
+      const { error: insertError } = await supabase.from("seat_blocks").insert(insertRows);
+      if (insertError) {
+        if (insertError.code === "23505" && insertError.message.includes("seat_blocks_pkey")) {
+          await refreshSeatBlocks();
+          alert("One or more seats were already blocked. The blocked seats list has been refreshed.");
+          return { ok: false };
+        }
+        alert(insertError.message.includes("SEAT_UNAVAILABLE")
+          ? "One or more selected seats are already sold or held by a customer."
+          : `Could not block seat(s): ${insertError.message}`);
+        return { ok: false };
+      }
+    }
+
+    if (seatsToPromote.length > 0) {
+      const { error: promoteError } = await supabase
+        .from("seat_blocks")
+        .update({
+          block_type: "vip",
+          vip_name: trimmedVipName,
+          vip_notes: trimmedVipNotes || null,
+          checked_in_at: null,
+          checked_in_by: null,
+        })
+        .eq("movie_title", movieTitle)
+        .eq("theater_name", theaterName)
+        .eq("show_date", showDate)
+        .eq("show_time", showTime)
+        .in("seat", seatsToPromote);
+      if (promoteError) {
+        alert(`Could not assign manually blocked seat(s) to VIP: ${promoteError.message}`);
+        await refreshSeatBlocks();
+        return { ok: false };
+      }
+    }
+
+    await refreshSeatBlocks();
+    return { ok: true, seats };
+  };
+
   const addSeatBlock = async (event) => {
     event.preventDefault();
-    const normalizedSeat = blockSeat.trim().toUpperCase();
-    if (!/^[A-H](?:[1-9]|1[0-2])$/.test(normalizedSeat)) {
-      alert("Enter a valid seat label, such as A1 or H10.");
-      return;
-    }
-    const isAlreadyBlocked = seatBlocks.some((block) =>
-      block.movie_title === blockMovie
-      && block.theater_name === blockTheater
-      && block.show_date === blockDate
-      && block.show_time === blockTime
-      && block.seat === normalizedSeat
-    );
-    if (isAlreadyBlocked) {
-      alert(`${normalizedSeat} is already blocked for this show. It is unavailable to customers.`);
-      return;
-    }
     setSavingBlock(true);
-    const { error } = await supabase.from("seat_blocks").insert({
-      movie_title: blockMovie,
-      theater_name: blockTheater,
-      show_date: blockDate,
-      show_time: blockTime,
-      seat: normalizedSeat,
-      blocked_by: user.id,
+    const result = await blockSeatsForShow({
+      movieTitle: blockMovie,
+      theaterName: blockTheater,
+      showDate: blockDate,
+      showTime: blockTime,
+      rawSeats: blockSeat,
+      blockType,
+      vipName: blockVipName,
+      vipNotes: blockVipNotes,
     });
     setSavingBlock(false);
-    if (error) {
-      if (error.code === "23505" && error.message.includes("seat_blocks_pkey")) {
-        await refreshSeatBlocks();
-        setBlockSeat("");
-        alert(`${normalizedSeat} is already blocked for this show. The blocked seats list has been refreshed.`);
-        return;
+    if (result.ok) {
+      setBlockSeat("");
+      if (blockType === "vip") {
+        setBlockVipName("");
+        setBlockVipNotes("");
       }
-      alert(error.message.includes("SEAT_UNAVAILABLE")
-        ? "That seat is already sold or held by a customer."
-        : `Could not block seat: ${error.message}`);
+    }
+  };
+
+  const startAssigningVip = (block) => {
+    setAssigningBlockKey(makeBlockKey(block));
+    setAssignVipName(block.vip_name || "");
+    setAssignVipNotes(block.vip_notes || "");
+  };
+
+  const saveAssignVip = async (block) => {
+    const trimmedName = assignVipName.trim();
+    const trimmedNotes = assignVipNotes.trim();
+    if (!trimmedName || trimmedName.length > 120) {
+      alert("Enter a VIP guest name between 1 and 120 characters.");
       return;
     }
-    setBlockSeat("");
+    if (trimmedNotes.length > 200) {
+      alert("VIP notes must be 200 characters or fewer.");
+      return;
+    }
+    setSavingAssignVip(true);
+    const { error } = await supabase
+      .from("seat_blocks")
+      .update({
+        block_type: "vip",
+        vip_name: trimmedName,
+        vip_notes: trimmedNotes || null,
+      })
+      .eq("movie_title", block.movie_title)
+      .eq("theater_name", block.theater_name)
+      .eq("show_date", block.show_date)
+      .eq("show_time", block.show_time)
+      .eq("seat", block.seat);
+    setSavingAssignVip(false);
+    if (error) {
+      alert(`Could not assign VIP to seat ${block.seat}: ${error.message}`);
+      return;
+    }
+    setAssigningBlockKey(null);
     await refreshSeatBlocks();
   };
 
@@ -436,6 +597,50 @@ export default function AdminDashboard({ user }) {
     document.body.removeChild(link);
   };
 
+  const vipBlocks = useMemo(() => seatBlocks.filter((block) => block.block_type === "vip"), [seatBlocks]);
+  const generalManualBlocks = useMemo(() => seatBlocks.filter((block) => block.block_type !== "vip"), [seatBlocks]);
+  const vipGroups = useMemo(() => groupVipBlocks(seatBlocks), [seatBlocks]);
+  const vipCheckedInCount = useMemo(() => vipBlocks.filter((block) => Boolean(block.checked_in_at)).length, [vipBlocks]);
+
+  const showCapacityOverview = useMemo(() => {
+    const activeShowsList = showSchedules.filter((show) => show.is_active);
+    const targetShows = activeShowsList.length ? activeShowsList : showSchedules;
+    return targetShows.map((show) => {
+      const slotKey = makeShowSlotKey(show);
+      const soldCount = allBookings.filter((booking) => makeShowSlotKey(booking) === slotKey).length;
+      const blocksForShow = seatBlocks.filter((block) => makeShowSlotKey(block) === slotKey);
+      const vipCount = blocksForShow.filter((block) => block.block_type === "vip").length;
+      const generalCount = blocksForShow.length - vipCount;
+      const totalBlocked = blocksForShow.length;
+      const leftCount = Math.max(0, 86 - soldCount - totalBlocked);
+      return {
+        id: show.id,
+        movieTitle: show.movie_title,
+        theaterName: show.theater_name,
+        showDate: show.show_date,
+        showTime: show.show_time,
+        soldCount,
+        totalBlocked,
+        vipCount,
+        generalCount,
+        leftCount,
+      };
+    });
+  }, [showSchedules, allBookings, seatBlocks]);
+
+  const filteredSeatBlocks = useMemo(() => {
+    const list = seatBlocks.filter((block) => {
+      if (blockListFilter === "vip") return block.block_type === "vip";
+      if (blockListFilter === "manual") return block.block_type !== "vip";
+      return true;
+    });
+    return [...list].sort((a, b) => {
+      const showCmp = `${a.show_date} ${a.show_time}`.localeCompare(`${b.show_date} ${b.show_time}`);
+      if (showCmp !== 0) return showCmp;
+      return compareSeats(a.seat, b.seat);
+    });
+  }, [seatBlocks, blockListFilter]);
+
   // Dedicated Admin Login Screen
   if (!user || !isAdmin) {
     return (
@@ -474,19 +679,23 @@ export default function AdminDashboard({ user }) {
   const bookingPageCount = Math.max(1, Math.ceil(filteredBookings.length / bookingsPerPage));
   const visibleBookingPage = Math.min(bookingPage, bookingPageCount);
   const paginatedBookings = filteredBookings.slice((visibleBookingPage - 1) * bookingsPerPage, visibleBookingPage * bookingsPerPage);
-  const normalizedBlockSeat = blockSeat.trim().toUpperCase();
-  const selectedSeatAlreadyBlocked = seatBlocks.some((block) =>
-    block.movie_title === blockMovie
-    && block.theater_name === blockTheater
-    && block.show_date === blockDate
-    && block.show_time === blockTime
-    && block.seat === normalizedBlockSeat
-  );
+  const parsedBlockInput = parseSeatList(blockSeat);
+  const blockSlotKey = makeShowSlotKey({
+    movie_title: blockMovie,
+    theater_name: blockTheater,
+    show_date: blockDate,
+    show_time: blockTime,
+  });
+  const blockDiagnostics = getSeatInputDiagnostics(parsedBlockInput.seats, blockSlotKey, allBookings, seatBlocks);
+  const blockHasConflict =
+    blockDiagnostics.soldSeats.length > 0 ||
+    blockDiagnostics.existingVipSeats.length > 0 ||
+    (blockType === "manual" && blockDiagnostics.promotableManualSeats.length > 0);
 
   return (
-    <div className="min-h-screen bg-[#09090b] px-3 py-4 text-white sm:px-6 sm:py-7">
+    <div className="min-h-screen bg-[#09090b] px-3 py-4 text-white sm:px-6 sm:py-7 print:min-h-0 print:bg-white print:p-0 print:text-black">
       <div className="mx-auto max-w-7xl space-y-5">
-        <div className="flex flex-col justify-between gap-4 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 sm:flex-row sm:items-center sm:p-6">
+        <div className="flex flex-col justify-between gap-4 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 sm:flex-row sm:items-center sm:p-6 print:hidden">
           <div>
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#ff5368]">
               ● Live Box Office Feed
@@ -494,7 +703,7 @@ export default function AdminDashboard({ user }) {
             <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">
               CinePass Admin Dashboard
             </h1>
-            <p className="mt-1 text-xs text-zinc-500">Manage bookings, shows, pricing and entry from one workspace.</p>
+            <p className="mt-1 text-xs text-zinc-500">Manage bookings, VIP seats, shows, pricing and entry from one workspace.</p>
           </div>
 
           <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
@@ -517,28 +726,33 @@ export default function AdminDashboard({ user }) {
           </div>
         </div>
 
-        <nav aria-label="Admin sections" className="grid grid-cols-2 gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-2 sm:grid-cols-5">
+        <nav aria-label="Admin sections" className="grid grid-cols-2 gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-2 sm:grid-cols-3 lg:grid-cols-6 print:hidden">
           {[
             ["overview", "Overview", LayoutDashboard],
             ["bookings", "Bookings", Ticket],
+            ["vips", "VIP list", Crown],
             ["operations", "Seat & payments", Lock],
             ["shows", "Shows", CalendarDays],
             ["scanner", "Ticket scanner", QrCode],
           ].map(([key, label, Icon]) => (
             <button key={key} type="button" onClick={() => { setActiveSection(key); if (key !== "scanner") setScannerOpen(false); }} aria-current={activeSection === key ? "page" : undefined} className={`flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition sm:text-sm ${activeSection === key ? "bg-[#ff1736] text-white shadow-lg shadow-red-950/30" : "text-zinc-400 hover:bg-zinc-800 hover:text-white"}`}>
-              <Icon className="h-4 w-4" />{label}{key === "bookings" && <span className="rounded-full bg-black/20 px-2 py-0.5 text-[10px]">{totalSeatsSold}</span>}
+              <Icon className="h-4 w-4 shrink-0" />
+              <span>{label}</span>
+              {key === "bookings" && <span className="rounded-full bg-black/20 px-2 py-0.5 text-[10px]">{totalSeatsSold}</span>}
+              {key === "vips" && <span className="rounded-full bg-black/20 px-2 py-0.5 text-[10px]">{vipBlocks.length}</span>}
             </button>
           ))}
         </nav>
 
         {/* KPI Cards */}
-        {activeSection === "overview" && <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
+        {activeSection === "overview" && <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 sm:gap-4">
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5">
             <div className="flex items-center justify-between text-zinc-400 text-xs">
               <span>Total Seats Sold</span>
               <Ticket className="w-4 h-4 text-rose-500" />
             </div>
             <p className="text-3xl font-black mt-2">{totalSeatsSold}</p>
+            <p className="mt-2 text-[11px] text-zinc-500">Paid &amp; cash M-Tickets only</p>
           </div>
 
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5">
@@ -547,6 +761,7 @@ export default function AdminDashboard({ user }) {
               <IndianRupee className="w-4 h-4 text-[#ff5368]" />
             </div>
             <p className="text-3xl font-black text-[#ff5368] mt-2">₹{totalRevenue}</p>
+            <p className="mt-2 text-[11px] text-zinc-500">VIP seats are complimentary (₹0)</p>
           </div>
 
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5">
@@ -555,14 +770,101 @@ export default function AdminDashboard({ user }) {
               <Users className="w-4 h-4 text-[#ff5368]" />
             </div>
             <p className="text-3xl font-black mt-2">{uniqueOrders}</p>
+            <p className="mt-2 text-[11px] text-zinc-500">Confirmed customer orders</p>
+          </div>
+
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between text-zinc-400 text-xs">
+                <span>Manually Blocked Seats</span>
+                <Lock className="w-4 h-4 text-amber-300" />
+              </div>
+              <p className="text-3xl font-black mt-2">{seatBlocks.length}</p>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800 pt-2.5 text-[11px]">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-semibold text-amber-300">
+                  <Crown className="h-3 w-3" />
+                  {vipBlocks.length} VIP
+                </span>
+                <span className="text-zinc-400">{generalManualBlocks.length} other manual</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveSection("vips")}
+                className="font-semibold text-[#ff5368] hover:underline cursor-pointer"
+              >
+                VIP list →
+              </button>
+            </div>
+            {vipBlocks.length > 0 && (
+              <p className="mt-1.5 text-[11px] text-zinc-400">
+                {vipGroups.length} VIP {vipGroups.length === 1 ? "guest" : "guests"} · {vipCheckedInCount}/{vipBlocks.length} seats checked in
+              </p>
+            )}
           </div>
         </div>}
 
+        {activeSection === "overview" && showCapacityOverview.length > 0 && (
+          <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-6">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold">Show occupancy &amp; blocked seats</h2>
+                <p className="mt-1 text-xs text-zinc-500">Live seat count across sold tickets, VIP blocks and general manual blocks.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveSection("vips")}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-800 cursor-pointer"
+              >
+                <Crown className="h-3.5 w-3.5 text-amber-300" />
+                Open VIP list
+              </button>
+            </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              {showCapacityOverview.map((item) => (
+                <div key={item.id} className="rounded-xl border border-zinc-800 bg-black/50 p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-bold text-white">{item.movieTitle}</p>
+                      <p className="text-xs text-zinc-400">
+                        {item.theaterName} · {formatShowDateLong(item.showDate)} · {formatShowTime(item.showTime)}
+                      </p>
+                    </div>
+                    <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+                      {item.leftCount} / 86 left
+                    </span>
+                  </div>
+                  <div className="mt-3 grid grid-cols-3 gap-2 text-xs">
+                    <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-2.5">
+                      <span className="block text-[10px] uppercase text-zinc-500">Sold</span>
+                      <strong className="mt-0.5 block text-sm text-white">{item.soldCount}</strong>
+                    </div>
+                    <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-2.5">
+                      <span className="block text-[10px] uppercase text-zinc-500">Manual blocks</span>
+                      <strong className="mt-0.5 block text-sm text-white">{item.totalBlocked}</strong>
+                      <span className="block text-[10px] text-zinc-400">
+                        {item.vipCount} VIP · {item.generalCount} other
+                      </span>
+                    </div>
+                    <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-2.5">
+                      <span className="block text-[10px] uppercase text-zinc-500">VIP seats</span>
+                      <strong className="mt-0.5 block text-sm text-amber-300">{item.vipCount}</strong>
+                      <span className="block text-[10px] text-zinc-400">Complimentary</span>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
         {activeSection === "overview" && <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-6">
           <div className="mb-4"><h2 className="text-base font-bold">Quick access</h2><p className="mt-1 text-xs text-zinc-500">Jump to the task you need.</p></div>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
             {[
               ["bookings", "Manage bookings", "Search, review, resend or cancel tickets.", Ticket],
+              ["vips", "VIP guest list", "Block free VIP seats, check in guests & print list.", Crown],
               ["operations", "Seat & payments", "Set ticket price, block seats or record cash.", Lock],
               ["shows", "Manage shows", "Add showtimes and booking windows.", CalendarDays],
               ["scanner", "Check in tickets", "Open the scanner when guests arrive.", QrCode],
@@ -571,6 +873,17 @@ export default function AdminDashboard({ user }) {
             </button>)}
           </div>
         </section>}
+
+        {activeSection === "vips" && (
+          <AdminVipSection
+            userId={user.id}
+            showSchedules={showSchedules}
+            seatBlocks={seatBlocks}
+            allBookings={allBookings}
+            onBlockSeats={blockSeatsForShow}
+            onRefreshSeatBlocks={refreshSeatBlocks}
+          />
+        )}
 
         {activeSection === "operations" && <>
         <section className="grid gap-4 lg:grid-cols-2">
@@ -593,7 +906,7 @@ export default function AdminDashboard({ user }) {
           <form onSubmit={addSeatBlock} className="border border-zinc-800 bg-zinc-950 p-5">
             <div className="mb-4 flex items-center gap-2">
               <Lock className="h-4 w-4 text-[#ff233d]" />
-              <div><h2 className="text-sm font-bold">Block a seat</h2><p className="mt-1 text-xs text-zinc-500">Blocked seats are unavailable during checkout.</p></div>
+              <div><h2 className="text-sm font-bold">Block a seat</h2><p className="mt-1 text-xs text-zinc-500">Blocked seats are unavailable during checkout. Mark VIPs to track them in the VIP list.</p></div>
             </div>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               <select value={`${blockMovie}|${blockTheater}|${blockDate}|${blockTime}`} onChange={(event) => {
@@ -602,10 +915,47 @@ export default function AdminDashboard({ user }) {
               }} className="col-span-2 min-w-0 border border-zinc-700 bg-black px-2 py-2 text-xs text-white outline-none focus:border-[#ff1736] sm:col-span-3">
                 {blockScheduleOptions.map((show) => <option key={show.id} value={`${show.movie_title}|${show.theater_name}|${show.show_date}|${show.show_time}`}>{show.movie_title} · {show.theater_name} · {formatShowDateLong(show.show_date)} · {formatShowTime(show.show_time)}</option>)}
               </select>
-              <input value={blockSeat} onChange={(event) => setBlockSeat(event.target.value)} placeholder="Seat (e.g. A1)" maxLength={3} className="min-w-0 border border-zinc-700 bg-black px-2 py-2 text-xs uppercase text-white outline-none placeholder:normal-case focus:border-[#ff1736]" />
-              <button type="submit" disabled={savingBlock || selectedSeatAlreadyBlocked || !blockMovie || !blockTheater || !blockDate || !blockTime} className="inline-flex items-center justify-center gap-2 bg-[#ff1736] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#d90024] disabled:opacity-60"><Lock className="h-3.5 w-3.5" />{savingBlock ? "Blocking…" : selectedSeatAlreadyBlocked ? "Already blocked" : "Block seat"}</button>
+              <select
+                value={blockType}
+                onChange={(event) => setBlockType(event.target.value)}
+                aria-label="Block type"
+                className="col-span-2 min-w-0 border border-zinc-700 bg-black px-2 py-2 text-xs text-white outline-none focus:border-[#ff1736] sm:col-span-1"
+              >
+                <option value="manual">General block</option>
+                <option value="vip">VIP guest (free)</option>
+              </select>
+              <input value={blockSeat} onChange={(event) => setBlockSeat(event.target.value)} placeholder="Seat(s), e.g. A1, A2" className="min-w-0 border border-zinc-700 bg-black px-2 py-2 text-xs uppercase text-white outline-none placeholder:normal-case focus:border-[#ff1736]" />
+              <button type="submit" disabled={savingBlock || parsedBlockInput.seats.length === 0 || parsedBlockInput.invalidSeats.length > 0 || blockHasConflict || (blockType === "vip" && !blockVipName.trim()) || !blockMovie || !blockTheater || !blockDate || !blockTime} className="inline-flex items-center justify-center gap-2 bg-[#ff1736] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#d90024] disabled:opacity-60"><Lock className="h-3.5 w-3.5" />{savingBlock ? "Blocking…" : blockType === "vip" ? "Block VIP" : "Block seat"}</button>
+              {blockType === "vip" && (
+                <>
+                  <input
+                    required
+                    maxLength={120}
+                    value={blockVipName}
+                    onChange={(event) => setBlockVipName(event.target.value)}
+                    placeholder="VIP guest name *"
+                    className="col-span-2 min-w-0 border border-zinc-700 bg-black px-2 py-2 text-xs text-white outline-none placeholder:text-zinc-500 focus:border-[#ff1736] sm:col-span-1"
+                  />
+                  <input
+                    maxLength={200}
+                    value={blockVipNotes}
+                    onChange={(event) => setBlockVipNotes(event.target.value)}
+                    placeholder="Notes (optional)"
+                    className="col-span-2 min-w-0 border border-zinc-700 bg-black px-2 py-2 text-xs text-white outline-none placeholder:text-zinc-500 focus:border-[#ff1736]"
+                  />
+                </>
+              )}
             </div>
-            {selectedSeatAlreadyBlocked && <p className="mt-2 text-[11px] text-amber-400">{normalizedBlockSeat} is already blocked for the selected show. Unblock it in the list below before changing its status.</p>}
+            {parsedBlockInput.invalidSeats.length > 0 && <p className="mt-2 text-[11px] text-rose-400">Invalid seat(s): {parsedBlockInput.invalidSeats.join(", ")}.</p>}
+            {blockDiagnostics.soldSeats.length > 0 && <p className="mt-2 text-[11px] text-rose-400">Already sold: {blockDiagnostics.soldSeats.join(", ")}.</p>}
+            {blockDiagnostics.existingVipSeats.length > 0 && <p className="mt-2 text-[11px] text-rose-400">Already reserved for VIP: {blockDiagnostics.existingVipSeats.join(", ")}.</p>}
+            {blockDiagnostics.promotableManualSeats.length > 0 && (
+              <p className="mt-2 text-[11px] text-amber-400">
+                {blockType === "manual"
+                  ? `${blockDiagnostics.promotableManualSeats.join(", ")} already blocked for the selected show.`
+                  : `${blockDiagnostics.promotableManualSeats.join(", ")} already manually blocked; submitting will assign them to this VIP.`}
+              </p>
+            )}
           </form>
         </section>
 
@@ -679,7 +1029,12 @@ export default function AdminDashboard({ user }) {
               <QrCode className="h-4 w-4 text-[#ff233d]" />
               <div>
                 <h2 className="text-sm font-bold">Scan M-Ticket</h2>
-                <p className="mt-1 text-xs text-zinc-500">A valid ticket is marked scanned immediately. A second scan is rejected.</p>
+                <p className="mt-1 text-xs text-zinc-500">
+                  A valid ticket is marked scanned immediately. A second scan is rejected.{" "}
+                  <button type="button" onClick={() => { setActiveSection("vips"); setScannerOpen(false); }} className="font-semibold text-amber-300 hover:underline cursor-pointer">
+                    Checking in a VIP by name? Open VIP list →
+                  </button>
+                </p>
               </div>
             </div>
             {!scannerOpen ? (
@@ -708,16 +1063,112 @@ export default function AdminDashboard({ user }) {
 
         {activeSection === "operations" && <>
         <section className="border border-zinc-800 bg-zinc-950">
-          <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-3"><div><h2 className="text-sm font-bold">Manually blocked seats</h2><p className="mt-1 text-xs text-zinc-500">{seatBlocks.length} active {seatBlocks.length === 1 ? "block" : "blocks"}</p></div></div>
-          {seatBlocks.length ? <div className="divide-y divide-zinc-800">
-            {seatBlocks.map((block) => {
-              const blockKey = `${block.movie_title}|${block.theater_name}|${block.show_date}|${block.show_time}|${block.seat}`;
-              return <div key={blockKey} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
-              <div><span className="font-bold text-white">{block.seat}</span><span className="mx-2 text-zinc-600">·</span><span className="text-zinc-300">{block.movie_title}</span><span className="mx-2 text-zinc-600">·</span><span className="text-zinc-400">{block.theater_name}, {block.show_date} · {block.show_time}</span></div>
-              <button type="button" onClick={() => removeSeatBlock(block)} disabled={releasingBlockKey === blockKey} className="inline-flex items-center gap-1.5 text-zinc-400 transition hover:text-[#ff5368] disabled:cursor-wait disabled:opacity-50" aria-label={`Unblock seat ${block.seat}`}><Unlock className="h-3.5 w-3.5" />{releasingBlockKey === blockKey ? "Unblocking…" : "Unblock seat"}</button>
-            </div>;
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 px-4 py-3">
+            <div>
+              <h2 className="text-sm font-bold">Manually blocked seats</h2>
+              <p className="mt-1 text-xs text-zinc-500">
+                {seatBlocks.length} active {seatBlocks.length === 1 ? "block" : "blocks"} · {vipBlocks.length} VIP · {generalManualBlocks.length} other manual
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {[
+                ["all", `All (${seatBlocks.length})`],
+                ["vip", `VIP (${vipBlocks.length})`],
+                ["manual", `General (${generalManualBlocks.length})`],
+              ].map(([filterKey, label]) => (
+                <button
+                  key={filterKey}
+                  type="button"
+                  onClick={() => setBlockListFilter(filterKey)}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
+                    blockListFilter === filterKey
+                      ? "border-[#ff1736] bg-[#ff1736]/20 text-white"
+                      : "border-zinc-800 bg-black text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setActiveSection("vips")}
+                className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+              >
+                <Crown className="h-3 w-3" />
+                VIP check-in list
+              </button>
+            </div>
+          </div>
+          {filteredSeatBlocks.length ? <div className="divide-y divide-zinc-800">
+            {filteredSeatBlocks.map((block) => {
+              const blockKey = makeBlockKey(block);
+              const isVip = block.block_type === "vip";
+              const isAssigning = assigningBlockKey === blockKey;
+              return <div key={blockKey} className="space-y-2 px-4 py-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-white">{block.seat}</span>
+                    {isVip && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                        <Crown className="h-3 w-3" />
+                        VIP · {block.vip_name}
+                      </span>
+                    )}
+                    <span className="text-zinc-600">·</span>
+                    <span className="text-zinc-300">{block.movie_title}</span>
+                    <span className="text-zinc-600">·</span>
+                    <span className="text-zinc-400">{block.theater_name}, {formatShowDateLong(block.show_date)} · {formatShowTime(block.show_time)}</span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {!isVip && (
+                      <button
+                        type="button"
+                        onClick={() => startAssigningVip(block)}
+                        className="inline-flex items-center gap-1 text-amber-300 transition hover:text-amber-200 cursor-pointer"
+                      >
+                        <Crown className="h-3.5 w-3.5" />
+                        Assign VIP
+                      </button>
+                    )}
+                    <button type="button" onClick={() => removeSeatBlock(block)} disabled={releasingBlockKey === blockKey} className="inline-flex items-center gap-1.5 text-zinc-400 transition hover:text-[#ff5368] disabled:cursor-wait disabled:opacity-50 cursor-pointer" aria-label={`Unblock seat ${block.seat}`}><Unlock className="h-3.5 w-3.5" />{releasingBlockKey === blockKey ? "Unblocking…" : "Unblock seat"}</button>
+                  </div>
+                </div>
+                {isAssigning && (
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-800 bg-black p-2.5">
+                    <input
+                      value={assignVipName}
+                      maxLength={120}
+                      onChange={(e) => setAssignVipName(e.target.value)}
+                      placeholder="VIP guest name *"
+                      className="min-w-[180px] flex-1 rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#ff1736]"
+                    />
+                    <input
+                      value={assignVipNotes}
+                      maxLength={200}
+                      onChange={(e) => setAssignVipNotes(e.target.value)}
+                      placeholder="Notes (optional)"
+                      className="min-w-[160px] flex-1 rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#ff1736]"
+                    />
+                    <button
+                      type="button"
+                      disabled={savingAssignVip}
+                      onClick={() => saveAssignVip(block)}
+                      className="rounded bg-[#ff1736] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#d90024] disabled:opacity-50 cursor-pointer"
+                    >
+                      {savingAssignVip ? "Saving…" : "Save VIP"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAssigningBlockKey(null)}
+                      className="rounded border border-zinc-700 px-3 py-1.5 text-[11px] text-zinc-300 hover:bg-zinc-800 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </div>;
             })}
-          </div> : <p className="px-4 py-5 text-xs text-zinc-500">No seats are manually blocked.</p>}
+          </div> : <p className="px-4 py-5 text-xs text-zinc-500">No seats match this filter.</p>}
         </section>
         </>}
 
