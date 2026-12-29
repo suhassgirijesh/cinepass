@@ -31,8 +31,19 @@ export default function MovieDetails() {
 
   useEffect(() => {
     let active = true;
-    const fetchSchedule = async () => {
-      const { data, error } = await supabase.from("shows").select("*").eq("movie_title", movie.title).eq("is_active", true).order("show_date").order("show_time");
+    let lastFetchedAt = 0;
+    const fetchSchedule = async (force = false) => {
+      if (!force && document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (!force && now - lastFetchedAt < 15000) return;
+      lastFetchedAt = now;
+      const { data, error } = await supabase
+        .from("shows")
+        .select("id,movie_title,theater_name,show_date,show_time,format,is_active,booking_opens_at,booking_closes_at")
+        .eq("movie_title", movie.title)
+        .eq("is_active", true)
+        .order("show_date")
+        .order("show_time");
       if (!active) return;
       if (error) {
         console.error("Could not load current showtimes", error);
@@ -42,17 +53,31 @@ export default function MovieDetails() {
       }
       setScheduleLoaded(true);
     };
-    fetchSchedule();
+    fetchSchedule(true);
     const channel = supabase
       .channel(`movie-show-schedule-${encodeURIComponent(movie.title)}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "shows" }, fetchSchedule)
+      .on("postgres_changes", { event: "*", schema: "public", table: "shows" }, (payload) => {
+        if (!active) return;
+        const row = payload.new;
+        const oldId = payload.old?.id;
+        setShowSchedule((prev) => {
+          if (payload.eventType === "DELETE" || !row?.is_active || row?.movie_title !== movie.title) {
+            return prev.filter((item) => item.id !== (oldId || row?.id));
+          }
+          const next = [row, ...prev.filter((item) => item.id !== row.id)];
+          return next.sort((a, b) => `${a.show_date} ${a.show_time}`.localeCompare(`${b.show_date} ${b.show_time}`));
+        });
+      })
       .subscribe();
-    window.addEventListener("focus", fetchSchedule);
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") fetchSchedule();
+    };
+    document.addEventListener("visibilitychange", refreshWhenVisible);
     const clock = window.setInterval(() => setScheduleNow(Date.now()), 15000);
     const clockStart = window.setTimeout(() => setScheduleNow(Date.now()), 0);
     return () => {
       active = false;
-      window.removeEventListener("focus", fetchSchedule);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
       supabase.removeChannel(channel);
       window.clearInterval(clock);
       window.clearTimeout(clockStart);
@@ -66,11 +91,15 @@ export default function MovieDetails() {
     if (!scheduleLoaded || !effectiveSelectedDate) return undefined;
     let active = true;
     let loading = false;
+    let lastFetchedAt = 0;
     const showsForDate = showSchedule.filter((show) => show.show_date === effectiveSelectedDate);
 
-    const refreshAvailability = async () => {
+    const refreshAvailability = async (force = false) => {
       if (!active || loading || document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (!force && now - lastFetchedAt < 10000) return;
       loading = true;
+      lastFetchedAt = now;
       try {
         const results = await Promise.all(showsForDate.map(async (show) => {
           const { data, error } = await supabase.rpc("get_show_booked_seats", {
@@ -90,17 +119,15 @@ export default function MovieDetails() {
       }
     };
 
-    refreshAvailability();
-    const interval = window.setInterval(refreshAvailability, 30000);
+    refreshAvailability(true);
+    const interval = window.setInterval(() => refreshAvailability(), 45000);
     const refreshWhenVisible = () => {
       if (document.visibilityState === "visible") refreshAvailability();
     };
-    window.addEventListener("focus", refreshAvailability);
     document.addEventListener("visibilitychange", refreshWhenVisible);
     return () => {
       active = false;
       window.clearInterval(interval);
-      window.removeEventListener("focus", refreshAvailability);
       document.removeEventListener("visibilitychange", refreshWhenVisible);
     };
   }, [effectiveSelectedDate, scheduleLoaded, showSchedule]);
@@ -110,7 +137,7 @@ export default function MovieDetails() {
     let fetching = false;
 
     const fetchTicketPrice = async () => {
-      if (!active || fetching || document.visibilityState === "hidden") return;
+      if (!active || fetching) return;
       fetching = true;
       try {
         const { data, error } = await supabase
@@ -128,23 +155,19 @@ export default function MovieDetails() {
       }
     };
 
-    const refreshWhenVisible = () => {
-      if (document.visibilityState === "visible") fetchTicketPrice();
-    };
-
     fetchTicketPrice();
     const channel = supabase
       .channel("movie-details-ticket-price")
-      .on("postgres_changes", { event: "*", schema: "public", table: "ticket_pricing" }, fetchTicketPrice)
+      .on("postgres_changes", { event: "*", schema: "public", table: "ticket_pricing" }, (payload) => {
+        if (active && payload.new && Number.isSafeInteger(Number(payload.new.price_paise))) {
+          setTicketPrice(Number(payload.new.price_paise) / 100);
+        }
+      })
       .subscribe();
-    window.addEventListener("focus", fetchTicketPrice);
-    document.addEventListener("visibilitychange", refreshWhenVisible);
 
     return () => {
       active = false;
       supabase.removeChannel(channel);
-      window.removeEventListener("focus", fetchTicketPrice);
-      document.removeEventListener("visibilitychange", refreshWhenVisible);
     };
   }, []);
 

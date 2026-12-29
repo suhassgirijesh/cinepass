@@ -42,33 +42,95 @@ export default function SeatSelection({ user }) {
     if (!state?.showId) return undefined;
     let active = true;
     const fetchShow = async () => {
-      const { data, error } = await supabase.from("shows").select("id,is_active,booking_opens_at,booking_closes_at").eq("id", state.showId).maybeSingle();
+      const { data, error } = await supabase
+        .from("shows")
+        .select("id,is_active,booking_opens_at,booking_closes_at")
+        .eq("id", state.showId)
+        .maybeSingle();
       if (!active) return;
       if (error || !data) setScheduleMissing(true);
-      else { setScheduleMissing(false); setCurrentShow(data); }
+      else {
+        setScheduleMissing(false);
+        setCurrentShow(data);
+      }
     };
     fetchShow();
-    const showRefresh = window.setInterval(fetchShow, 15000);
-    const clock = window.setInterval(() => setScheduleNow(Date.now()), 5000);
+    const showChannel = supabase
+      .channel(`seat-show-schedule-${state.showId}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "shows", filter: `id=eq.${state.showId}` },
+        (payload) => {
+          if (!active) return;
+          if (payload.eventType === "DELETE") {
+            setScheduleMissing(true);
+          } else if (payload.new) {
+            setScheduleMissing(false);
+            setCurrentShow(payload.new);
+          }
+        }
+      )
+      .subscribe();
+    const clock = window.setInterval(() => setScheduleNow(Date.now()), 15000);
     const clockStart = window.setTimeout(() => setScheduleNow(Date.now()), 0);
-    return () => { active = false; window.clearInterval(showRefresh); window.clearInterval(clock); window.clearTimeout(clockStart); };
+    return () => {
+      active = false;
+      supabase.removeChannel(showChannel);
+      window.clearInterval(clock);
+      window.clearTimeout(clockStart);
+    };
   }, [state?.showId]);
 
   useEffect(() => {
+    let active = true;
+    const fetchTicketPrice = async () => {
+      const { data: pricing, error: pricingError } = await supabase
+        .from("ticket_pricing")
+        .select("price_paise")
+        .eq("singleton", true)
+        .maybeSingle();
+      if (active && !pricingError && pricing && Number.isSafeInteger(Number(pricing.price_paise))) {
+        setPricePaise(Number(pricing.price_paise));
+      }
+    };
+    fetchTicketPrice();
+    const priceChannel = supabase
+      .channel("seat-selection-ticket-price")
+      .on("postgres_changes", { event: "*", schema: "public", table: "ticket_pricing" }, (payload) => {
+        if (!active) return;
+        if (payload.new && Number.isSafeInteger(Number(payload.new.price_paise))) {
+          setPricePaise(Number(payload.new.price_paise));
+        }
+      })
+      .subscribe();
+    return () => {
+      active = false;
+      supabase.removeChannel(priceChannel);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!movie || !theater || !date || !time) return;
+    let active = true;
+    let inFlight = false;
+    let lastFetchedAt = 0;
 
-    const fetchBookedSeats = async () => {
+    const fetchBookedSeats = async (force = false) => {
+      if (!active || inFlight) return;
+      if (!force && document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (!force && now - lastFetchedAt < 4000) return;
+      inFlight = true;
+      lastFetchedAt = now;
       try {
-        const [{ data, error }, { data: pricing, error: pricingError }] = await Promise.all([
-          supabase.rpc("get_show_booked_seats", {
-            p_movie_title: movie.title,
-            p_theater_name: theater.name,
-            p_show_date: date,
-            p_show_time: time,
-          }),
-          supabase.from("ticket_pricing").select("price_paise").eq("singleton", true).maybeSingle(),
-        ]);
+        const { data, error } = await supabase.rpc("get_show_booked_seats", {
+          p_movie_title: movie.title,
+          p_theater_name: theater.name,
+          p_show_date: date,
+          p_show_time: time,
+        });
 
+        if (!active) return;
         if (error || !data) {
           console.error("Could not load seat availability", error);
           setSeatAvailabilityStatus("error");
@@ -76,28 +138,36 @@ export default function SeatSelection({ user }) {
           return;
         }
 
-        if (!pricingError && pricing && Number.isSafeInteger(Number(pricing.price_paise))) {
-          setPricePaise(Number(pricing.price_paise));
-        }
-
+        const nowTime = Date.now();
         const occupied = data
-          .filter((row) => !row.reservation_expires_at || new Date(row.reservation_expires_at).getTime() > Date.now())
+          .filter((row) => !row.reservation_expires_at || new Date(row.reservation_expires_at).getTime() > nowTime)
           .map((row) => row.seat);
         setBookedSeats(occupied);
         setSelectedSeats((prev) => prev.filter((s) => !occupied.includes(s)));
         setSeatAvailabilityStatus("ready");
       } catch (error) {
+        if (!active) return;
         console.error("Seat availability request failed", error);
         setSeatAvailabilityStatus("error");
         setSelectedSeats([]);
+      } finally {
+        inFlight = false;
       }
     };
 
-    fetchBookedSeats();
-    const refreshTimer = setInterval(fetchBookedSeats, 5000);
+    fetchBookedSeats(true);
+    const refreshTimer = window.setInterval(() => {
+      if (document.visibilityState === "visible") fetchBookedSeats();
+    }, 15000);
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") fetchBookedSeats();
+    };
+    document.addEventListener("visibilitychange", refreshWhenVisible);
 
     return () => {
-      clearInterval(refreshTimer);
+      active = false;
+      window.clearInterval(refreshTimer);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
     };
   }, [movie, theater, date, time, seatRefreshVersion]);
 

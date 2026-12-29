@@ -8,6 +8,8 @@ import {
   QrCode,
   Lock,
   AlertCircle,
+  Maximize2,
+  X,
 } from "lucide-react";
 import { supabase } from "../supabaseClient";
 import { MOVIE_EDITORIAL } from "../data/mockdata";
@@ -20,6 +22,20 @@ export default function MyBookings({ user }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [paymentBanner, setPaymentBanner] = useState(null);
   const [paymentBookingId, setPaymentBookingId] = useState(null);
+  const [expandedTicket, setExpandedTicket] = useState(null);
+
+  useEffect(() => {
+    if (!expandedTicket) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") setExpandedTicket(null);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [expandedTicket]);
+
+  const activeExpandedTicket = expandedTicket
+    ? myTickets.find((item) => item.id === expandedTicket.id) || expandedTicket
+    : null;
 
   const clearPendingPayment = (bookingId) => {
     const stored = JSON.parse(localStorage.getItem("cinepass_pending_booking") || "null");
@@ -50,19 +66,32 @@ export default function MyBookings({ user }) {
   }, [searchParams, setSearchParams]);
 
   useEffect(() => {
-    let retryTimer;
+    let retryTimer = null;
     let active = true;
     let fetching = false;
+    let lastFetchedAt = 0;
     const lastVerificationAt = new Map();
+    const BOOKING_TICKET_COLUMNS =
+      "booking_id,movie_title,theater_name,show_date,show_time,seat,price,customer_name,payment_id,payment_method,ticket_token,scanned_at";
 
-    const fetchUserTickets = async (showLoader = false) => {
+    const stopPendingRetry = () => {
+      if (retryTimer) {
+        clearInterval(retryTimer);
+        retryTimer = null;
+      }
+    };
+
+    const fetchUserTickets = async (showLoader = false, force = false) => {
       if (!user) {
         setMyTickets([]);
         setLoading(false);
         return;
       }
       if (fetching) return;
+      const now = Date.now();
+      if (!force && now - lastFetchedAt < 8000) return;
       fetching = true;
+      lastFetchedAt = now;
 
       if (showLoader) setLoading(true);
       const recentCutoff = new Date(Date.now() - 30 * 60 * 1000).toISOString();
@@ -79,6 +108,13 @@ export default function MyBookings({ user }) {
         paymentBookingId,
         ...(pendingBookings || []).map((booking) => booking.booking_id),
       ].filter(Boolean))];
+      if (pendingIds.length > 0 && !retryTimer) {
+        retryTimer = setInterval(() => {
+          if (document.visibilityState === "visible") fetchUserTickets(false, true);
+        }, 30000);
+      } else if (pendingIds.length === 0) {
+        stopPendingRetry();
+      }
       const toVerify = pendingIds.filter((id) => Date.now() - (lastVerificationAt.get(id) || 0) >= 30000);
       const verificationResults = await Promise.all(toVerify.map(async (bookingId) => {
         lastVerificationAt.set(bookingId, Date.now());
@@ -90,7 +126,7 @@ export default function MyBookings({ user }) {
       const releasedByCheck = verificationResults.find((result) => ["released", "expired", "cancelled"].includes(result.status));
       const { data, error } = await supabase
         .from("bookings")
-        .select("*")
+        .select(BOOKING_TICKET_COLUMNS)
         .eq("status", "confirmed")
         .order("created_at", { ascending: false });
 
@@ -149,14 +185,11 @@ export default function MyBookings({ user }) {
       fetching = false;
     };
 
-    fetchUserTickets(true);
+    fetchUserTickets(true, true);
 
-    retryTimer = setInterval(() => {
-      if (document.visibilityState === "visible") fetchUserTickets();
-    }, 30000);
     const channel = supabase
       .channel(`my-bookings-${user.id}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "bookings", filter: `user_id=eq.${user.id}` }, () => fetchUserTickets())
+      .on("postgres_changes", { event: "*", schema: "public", table: "bookings", filter: `user_id=eq.${user.id}` }, () => fetchUserTickets(false, true))
       .subscribe();
     const refreshWhenVisible = () => {
       if (document.visibilityState === "visible") fetchUserTickets();
@@ -165,7 +198,7 @@ export default function MyBookings({ user }) {
 
     return () => {
       active = false;
-      if (retryTimer) clearInterval(retryTimer);
+      stopPendingRetry();
       document.removeEventListener("visibilitychange", refreshWhenVisible);
       supabase.removeChannel(channel);
     };
@@ -311,26 +344,40 @@ export default function MyBookings({ user }) {
                     </div>
                   </div>
 
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-4 rounded-xl border border-zinc-800 bg-white p-3.5 text-zinc-950">
-                    {ticket.ticketToken ? (
-                      <QRCodeSVG value={ticket.ticketToken} size={108} level="M" includeMargin className="shrink-0" />
-                    ) : (
-                      <QrCode className="m-5 h-8 w-8 shrink-0" />
-                    )}
-                    <div className="space-y-1">
-                      <span className="inline-flex items-center rounded-full bg-zinc-900 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-white">
-                        Admits {ticket.seats.length} {ticket.seats.length === 1 ? "Member" : "Members"}
-                      </span>
-                      <p className="text-xs font-extrabold tracking-wide text-zinc-900">
-                        Seats: {ticket.seats.map((seat) => seat.label).join(", ")}
-                      </p>
-                      <p className="text-[11px] font-medium text-zinc-600">
-                        {ticket.allScanned
-                          ? "Checked in · This QR has already been scanned"
-                          : "One QR covers all seats in this purchase — show once at entry"}
-                      </p>
+                  <button
+                    type="button"
+                    disabled={!ticket.ticketToken}
+                    onClick={() => ticket.ticketToken && setExpandedTicket(ticket)}
+                    aria-label={ticket.ticketToken ? "Expand M-Ticket QR code" : undefined}
+                    className="flex w-full flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-zinc-800 bg-white p-3.5 text-left text-zinc-950 transition hover:ring-2 hover:ring-rose-500/70 disabled:cursor-default cursor-pointer"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                      {ticket.ticketToken ? (
+                        <QRCodeSVG value={ticket.ticketToken} size={108} level="M" includeMargin className="shrink-0" />
+                      ) : (
+                        <QrCode className="m-5 h-8 w-8 shrink-0" />
+                      )}
+                      <div className="space-y-1">
+                        <span className="inline-flex items-center rounded-full bg-zinc-900 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-white">
+                          Admits {ticket.seats.length} {ticket.seats.length === 1 ? "Member" : "Members"}
+                        </span>
+                        <p className="text-xs font-extrabold tracking-wide text-zinc-900">
+                          Seats: {ticket.seats.map((seat) => seat.label).join(", ")}
+                        </p>
+                        <p className="text-[11px] font-medium text-zinc-600">
+                          {ticket.allScanned
+                            ? "Checked in · This QR has already been scanned"
+                            : "One QR covers all seats in this purchase — show once at entry"}
+                        </p>
+                      </div>
                     </div>
-                  </div>
+                    {ticket.ticketToken && (
+                      <span className="inline-flex shrink-0 items-center gap-1.5 self-start sm:self-center rounded-lg border border-zinc-200 bg-zinc-100 px-2.5 py-1.5 text-[11px] font-bold text-zinc-800">
+                        <Maximize2 className="h-3.5 w-3.5" />
+                        Tap to expand
+                      </span>
+                    )}
+                  </button>
 
                   <div className="flex items-center justify-between text-xs text-zinc-400 pt-1">
                     <span>
@@ -351,6 +398,75 @@ export default function MyBookings({ user }) {
           </div>
         )}
       </div>
+
+      {activeExpandedTicket && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Expanded M-Ticket QR code"
+          onClick={() => setExpandedTicket(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(event) => event.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border border-zinc-800 bg-zinc-900 p-5 text-white shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-rose-400">
+                  M-Ticket Entry Pass
+                </span>
+                <h3 className="truncate text-lg font-extrabold text-white">
+                  {activeExpandedTicket.movieTitle}
+                </h3>
+                <p className="mt-0.5 text-xs text-zinc-400">
+                  {activeExpandedTicket.date} · {activeExpandedTicket.time}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExpandedTicket(null)}
+                aria-label="Close expanded QR"
+                className="rounded-lg border border-zinc-700 bg-zinc-950 p-2 text-zinc-300 transition hover:bg-zinc-800 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 flex flex-col items-center rounded-2xl bg-white p-5 text-center text-zinc-950">
+              <QRCodeSVG
+                value={activeExpandedTicket.ticketToken}
+                size={260}
+                level="M"
+                includeMargin
+                className="h-60 w-60 max-w-full sm:h-64 sm:w-64"
+              />
+              <span className="mt-3 inline-flex items-center rounded-full bg-zinc-900 px-3 py-1 text-xs font-extrabold uppercase tracking-wide text-white">
+                Admits {activeExpandedTicket.seats.length}{" "}
+                {activeExpandedTicket.seats.length === 1 ? "Member" : "Members"}
+              </span>
+              <p className="mt-2 text-sm font-extrabold tracking-wide text-zinc-900">
+                Seats: {activeExpandedTicket.seats.map((seat) => seat.label).join(", ")}
+              </p>
+              <p className="mt-1 text-[11px] font-medium text-zinc-600">
+                {activeExpandedTicket.allScanned
+                  ? "Checked in · This QR has already been scanned"
+                  : "Present this QR code to staff at the entrance"}
+              </p>
+            </div>
+
+            <div className="mt-4 space-y-1 text-xs text-zinc-400">
+              <p>
+                Attendee: <strong className="text-zinc-200">{activeExpandedTicket.customerName}</strong>
+              </p>
+              <p className="truncate">{activeExpandedTicket.theaterName}</p>
+              <p className="break-all font-mono text-[10px] text-zinc-500">
+                Booking ID: {activeExpandedTicket.id}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

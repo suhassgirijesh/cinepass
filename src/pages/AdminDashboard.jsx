@@ -43,6 +43,50 @@ async function getFunctionErrorMessage(error, fallback) {
   return error?.message || fallback;
 }
 
+const BOOKING_ADMIN_COLUMNS =
+  "id,booking_id,user_id,movie_title,theater_name,show_date,show_time,seat,customer_name,customer_email,price,status,payment_method,payment_id,ticket_token,scanned_at,created_at";
+const HOLD_ADMIN_COLUMNS =
+  "id,movie_title,theater_name,show_date,show_time,seat,customer_name,reservation_expires_at,status";
+const SEAT_BLOCK_ADMIN_COLUMNS =
+  "movie_title,theater_name,show_date,show_time,seat,block_type,vip_name,vip_notes,block_reference,checked_in_at,checked_in_by,created_at";
+const SHOW_ADMIN_COLUMNS =
+  "id,movie_title,theater_name,show_date,show_time,format,is_active,booking_opens_at,booking_closes_at";
+
+function sortShowsList(shows) {
+  return [...shows].sort((a, b) => `${a.show_date} ${a.show_time}`.localeCompare(`${b.show_date} ${b.show_time}`));
+}
+
+function applyShowRealtimeChange(prev, payload) {
+  if (payload.eventType === "DELETE") {
+    return prev.filter((item) => item.id !== payload.old?.id);
+  }
+  const row = payload.new;
+  if (!row?.id) return prev;
+  return sortShowsList([row, ...prev.filter((item) => item.id !== row.id)]);
+}
+
+function applySeatBlockRealtimeChange(prev, payload) {
+  if (payload.eventType === "DELETE") {
+    if (!payload.old?.seat) return prev;
+    const oldKey = makeBlockKey(payload.old);
+    return prev.filter((item) => makeBlockKey(item) !== oldKey);
+  }
+  const row = payload.new;
+  if (!row?.seat) return prev;
+  const key = makeBlockKey(row);
+  if (prev.some((item) => makeBlockKey(item) === key)) {
+    return prev.map((item) => (makeBlockKey(item) === key ? row : item));
+  }
+  return [row, ...prev];
+}
+
+function mergeSeatBlockRows(prev, updatedRows) {
+  if (!updatedRows?.length) return prev;
+  const byKey = new Map(updatedRows.map((row) => [makeBlockKey(row), row]));
+  const untouched = prev.filter((row) => !byKey.has(makeBlockKey(row)));
+  return [...updatedRows, ...untouched];
+}
+
 function getActiveHeldSeatSet(pendingHolds, slotKey) {
   const nowTimestamp = Date.now();
   return new Set(
@@ -81,6 +125,7 @@ export default function AdminDashboard({ user }) {
     booking_closes_at: "",
   });
   const [selectedMapShowKey, setSelectedMapShowKey] = useState("");
+  const [mapActionMode, setMapActionMode] = useState("block");
   const [mapSelectedSeats, setMapSelectedSeats] = useState([]);
   const [mapQuickInput, setMapQuickInput] = useState("");
   const [mapBlockReference, setMapBlockReference] = useState("");
@@ -100,10 +145,8 @@ export default function AdminDashboard({ user }) {
   const [savingAssignVip, setSavingAssignVip] = useState(false);
   const [savingBlock, setSavingBlock] = useState(false);
   const [releasingBlockKey, setReleasingBlockKey] = useState(null);
-  const [cashShowId, setCashShowId] = useState("");
   const [cashCustomerName, setCashCustomerName] = useState("");
   const [cashCustomerEmail, setCashCustomerEmail] = useState("");
-  const [cashSeats, setCashSeats] = useState("");
   const [cashCollected, setCashCollected] = useState(false);
   const [creatingCashBooking, setCreatingCashBooking] = useState(false);
   const [resendingCashBooking, setResendingCashBooking] = useState(null);
@@ -122,12 +165,12 @@ export default function AdminDashboard({ user }) {
       const [{ data, error }, { data: holds }] = await Promise.all([
         supabase
           .from("bookings")
-          .select("*")
+          .select(BOOKING_ADMIN_COLUMNS)
           .eq("status", "confirmed")
           .order("created_at", { ascending: false }),
         supabase
           .from("bookings")
-          .select("id,movie_title,theater_name,show_date,show_time,seat,customer_name,reservation_expires_at,status")
+          .select(HOLD_ADMIN_COLUMNS)
           .eq("status", "pending")
           .gt("reservation_expires_at", new Date().toISOString()),
       ]);
@@ -144,15 +187,12 @@ export default function AdminDashboard({ user }) {
     const fetchAdminControls = async () => {
       const [{ data: pricing }, { data: blocks }, { data: shows }] = await Promise.all([
         supabase.from("ticket_pricing").select("price_paise").eq("singleton", true).maybeSingle(),
-        supabase.from("seat_blocks").select("*").order("created_at", { ascending: false }),
-        supabase.from("shows").select("*").order("show_date").order("show_time"),
+        supabase.from("seat_blocks").select(SEAT_BLOCK_ADMIN_COLUMNS).order("created_at", { ascending: false }),
+        supabase.from("shows").select(SHOW_ADMIN_COLUMNS).order("show_date").order("show_time"),
       ]);
       if (pricing) setTicketPrice((Number(pricing.price_paise) / 100).toString());
       if (blocks) setSeatBlocks(blocks);
-      if (shows) {
-        setShowSchedules(shows);
-        setCashShowId((current) => current || shows.find((show) => show.is_active)?.id || "");
-      }
+      if (shows) setShowSchedules(shows);
     };
 
     fetchAllBookings();
@@ -160,9 +200,17 @@ export default function AdminDashboard({ user }) {
 
     const controlsChannel = supabase
       .channel("admin-live-show-controls")
-      .on("postgres_changes", { event: "*", schema: "public", table: "shows" }, fetchAdminControls)
-      .on("postgres_changes", { event: "*", schema: "public", table: "ticket_pricing" }, fetchAdminControls)
-      .on("postgres_changes", { event: "*", schema: "public", table: "seat_blocks" }, fetchAdminControls)
+      .on("postgres_changes", { event: "*", schema: "public", table: "shows" }, (payload) => {
+        setShowSchedules((prev) => applyShowRealtimeChange(prev, payload));
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "ticket_pricing" }, (payload) => {
+        if (payload.new?.price_paise != null) {
+          setTicketPrice((Number(payload.new.price_paise) / 100).toString());
+        }
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "seat_blocks" }, (payload) => {
+        setSeatBlocks((prev) => applySeatBlockRealtimeChange(prev, payload));
+      })
       .subscribe();
 
     const channel = supabase
@@ -195,8 +243,6 @@ export default function AdminDashboard({ user }) {
       supabase.removeChannel(controlsChannel);
     };
   }, [isAdmin]);
-
-  const blockScheduleOptions = showSchedules.filter((show) => show.is_active);
 
   const resetShowForm = () => {
     setEditingShowId(null);
@@ -329,7 +375,10 @@ export default function AdminDashboard({ user }) {
   };
 
   const refreshSeatBlocks = async () => {
-    const { data, error } = await supabase.from("seat_blocks").select("*").order("created_at", { ascending: false });
+    const { data, error } = await supabase
+      .from("seat_blocks")
+      .select(SEAT_BLOCK_ADMIN_COLUMNS)
+      .order("created_at", { ascending: false });
     if (error) {
       console.error("Could not refresh manually blocked seats", error);
       return null;
@@ -423,6 +472,7 @@ export default function AdminDashboard({ user }) {
       : [];
     const seatsToInsert = seats.filter((seat) => !existingForShow.has(seat));
 
+    const mutatingRows = [];
     if (seatsToInsert.length > 0) {
       const insertRows = seatsToInsert.map((seat) => ({
         movie_title: movieTitle,
@@ -436,7 +486,10 @@ export default function AdminDashboard({ user }) {
         vip_notes: targetType === "vip" ? (trimmedVipNotes || null) : null,
         block_reference: trimmedReference || null,
       }));
-      const { error: insertError } = await supabase.from("seat_blocks").insert(insertRows);
+      const { data: insertedData, error: insertError } = await supabase
+        .from("seat_blocks")
+        .insert(insertRows)
+        .select(SEAT_BLOCK_ADMIN_COLUMNS);
       if (insertError) {
         if (insertError.code === "23505" && insertError.message.includes("seat_blocks_pkey")) {
           await refreshSeatBlocks();
@@ -448,10 +501,11 @@ export default function AdminDashboard({ user }) {
           : `Could not block seat(s): ${insertError.message}`);
         return { ok: false };
       }
+      if (insertedData?.length) mutatingRows.push(...insertedData);
     }
 
     if (seatsToPromote.length > 0) {
-      const { error: promoteError } = await supabase
+      const { data: promotedData, error: promoteError } = await supabase
         .from("seat_blocks")
         .update({
           block_type: "vip",
@@ -464,15 +518,21 @@ export default function AdminDashboard({ user }) {
         .eq("theater_name", theaterName)
         .eq("show_date", showDate)
         .eq("show_time", showTime)
-        .in("seat", seatsToPromote);
+        .in("seat", seatsToPromote)
+        .select(SEAT_BLOCK_ADMIN_COLUMNS);
       if (promoteError) {
         alert(`Could not assign manually blocked seat(s) to VIP: ${promoteError.message}`);
         await refreshSeatBlocks();
         return { ok: false };
       }
+      if (promotedData?.length) mutatingRows.push(...promotedData);
     }
 
-    await refreshSeatBlocks();
+    if (mutatingRows.length > 0) {
+      setSeatBlocks((prev) => mergeSeatBlockRows(prev, mutatingRows));
+    } else {
+      await refreshSeatBlocks();
+    }
     return { ok: true, seats };
   };
 
@@ -521,19 +581,8 @@ export default function AdminDashboard({ user }) {
 
     const removedKeys = new Set(rowsToRemove.map(makeBlockKey));
     setSelectedListBlockKeys((prev) => prev.filter((key) => !removedKeys.has(key)));
-    await refreshSeatBlocks();
+    setSeatBlocks((prev) => prev.filter((row) => !removedKeys.has(makeBlockKey(row))));
     return true;
-  };
-
-  const handleApplyMapQuickSeats = () => {
-    const { seats, invalidSeats } = parseSeatList(mapQuickInput);
-    if (invalidSeats.length > 0) {
-      alert(`Invalid auditorium seat(s): ${invalidSeats.join(", ")}. Rows A–C have 1–12; rows D–H have 1–10.`);
-      return;
-    }
-    if (!seats.length) return;
-    setMapSelectedSeats(sortSeats([...new Set([...mapSelectedSeats, ...seats])]));
-    setMapQuickInput("");
   };
 
   const startAssigningVip = (block) => {
@@ -554,7 +603,7 @@ export default function AdminDashboard({ user }) {
       return;
     }
     setSavingAssignVip(true);
-    const { error } = await supabase
+    const { data: updatedRow, error } = await supabase
       .from("seat_blocks")
       .update({
         block_type: "vip",
@@ -565,14 +614,16 @@ export default function AdminDashboard({ user }) {
       .eq("theater_name", block.theater_name)
       .eq("show_date", block.show_date)
       .eq("show_time", block.show_time)
-      .eq("seat", block.seat);
+      .eq("seat", block.seat)
+      .select(SEAT_BLOCK_ADMIN_COLUMNS)
+      .maybeSingle();
     setSavingAssignVip(false);
     if (error) {
       alert(`Could not assign VIP to seat ${block.seat}: ${error.message}`);
       return;
     }
     setAssigningBlockKey(null);
-    await refreshSeatBlocks();
+    if (updatedRow) setSeatBlocks((prev) => mergeSeatBlockRows(prev, [updatedRow]));
   };
 
   const removeSeatBlock = async (block) => {
@@ -593,11 +644,10 @@ export default function AdminDashboard({ user }) {
     }
     if (!data) {
       alert(`Seat ${block.seat} was not unblocked. Refresh the admin page and confirm your account still has admin access.`);
-      const { data: currentBlocks } = await supabase.from("seat_blocks").select("*").order("created_at", { ascending: false });
-      if (currentBlocks) setSeatBlocks(currentBlocks);
+      await refreshSeatBlocks();
       return;
     }
-    await refreshSeatBlocks();
+    setSeatBlocks((prev) => prev.filter((item) => makeBlockKey(item) !== blockKey));
   };
 
   const handleDeleteBooking = async (bookingId, seatLabels, customerName) => {
@@ -619,74 +669,6 @@ export default function AdminDashboard({ user }) {
     } else {
       setAllBookings((prev) => prev.filter((b) => b.id !== rowId));
     }
-  };
-
-  const createCashBooking = async (event) => {
-    event.preventDefault();
-    const { seats: selectedSeats, invalidSeats } = parseSeatList(cashSeats);
-    if (invalidSeats.length > 0) {
-      alert(`Invalid auditorium seat(s): ${invalidSeats.join(", ")}. Rows A–C have 1–12; rows D–H have 1–10.`);
-      return;
-    }
-    if (!selectedSeats.length) {
-      alert("Select at least one seat on the map or enter seat numbers.");
-      return;
-    }
-    if (selectedSeats.length > 10) {
-      alert("Cash bookings allow up to 10 seats per ticket.");
-      return;
-    }
-    const targetCashShow = blockScheduleOptions.find((show) => show.id === cashShowId);
-    if (targetCashShow) {
-      const cashSlotKey = makeShowSlotKey(targetCashShow);
-      const diagnostics = getSeatInputDiagnostics(selectedSeats, cashSlotKey, allBookings, seatBlocks);
-      const heldSeatSet = getActiveHeldSeatSet(pendingHolds, cashSlotKey);
-      const heldConflicts = selectedSeats.filter((seat) => heldSeatSet.has(seat));
-      const blockedConflicts = [
-        ...diagnostics.existingVipSeats,
-        ...diagnostics.promotableManualSeats,
-      ];
-      if (diagnostics.soldSeats.length > 0) {
-        alert(`Seat(s) already sold: ${diagnostics.soldSeats.join(", ")}.`);
-        return;
-      }
-      if (heldConflicts.length > 0) {
-        alert(`Seat(s) currently held in online checkout: ${heldConflicts.join(", ")}.`);
-        return;
-      }
-      if (blockedConflicts.length > 0) {
-        alert(`Blocked seat(s) cannot be cash-booked until unblocked: ${blockedConflicts.join(", ")}.`);
-        return;
-      }
-    }
-    if (!cashCollected) {
-      alert("Confirm that cash has been collected before creating a ticket.");
-      return;
-    }
-    setCreatingCashBooking(true);
-    const { data, error } = await supabase.functions.invoke("admin-cash-booking", {
-      body: {
-        bookingId: crypto.randomUUID(),
-        showId: cashShowId,
-        customerName: cashCustomerName.trim(),
-        customerEmail: cashCustomerEmail.trim(),
-        seats: selectedSeats,
-        cashCollected: true,
-      },
-    });
-    setCreatingCashBooking(false);
-    if (error || data?.error) {
-      alert(data?.error || await getFunctionErrorMessage(error, "Could not create the cash booking."));
-      return;
-    }
-    setCashCustomerName("");
-    setCashCustomerEmail("");
-    setCashSeats("");
-    setCashCollected(false);
-    if (data.emailSent) alert(`Cash ticket created for ₹${Number(data.totalAmount).toFixed(2)} and emailed to the customer.`);
-    else alert(`Cash booking saved for ₹${Number(data.totalAmount).toFixed(2)}, but the email did not send. Use “Resend ticket” in the bookings table.`);
-    const { data: refreshed } = await supabase.from("bookings").select("*").eq("status", "confirmed").order("created_at", { ascending: false });
-    if (refreshed) setAllBookings(refreshed);
   };
 
   const resendCashTicket = async (bookingId) => {
@@ -888,14 +870,116 @@ export default function AdminDashboard({ user }) {
     });
   }, [seatBlocks, blockListShowFilter, blockListFilter, blockListSearch]);
 
-  const cashShowSlotKey = useMemo(() => {
-    const match = showSchedules.find((show) => show.id === cashShowId && show.is_active);
-    return match ? makeShowSlotKey(match) : "";
-  }, [showSchedules, cashShowId]);
-
-  const cashParsedSeats = useMemo(() => parseSeatList(cashSeats), [cashSeats]);
-
   const bookingOrders = useMemo(() => groupBookingsByOrder(allBookings), [allBookings]);
+
+  const activeCashShow = useMemo(
+    () => showSchedules.find((show) => show.is_active && makeShowSlotKey(show) === effectiveMapShowKey) || null,
+    [showSchedules, effectiveMapShowKey]
+  );
+
+  const switchMapActionMode = (nextMode) => {
+    setMapActionMode(nextMode);
+    if (nextMode === "cash") {
+      setMapSelectedSeats(mapAvailableSelectedSeats.slice(0, 10));
+    }
+  };
+
+  const handleApplyMapQuickSeats = () => {
+    const { seats, invalidSeats } = parseSeatList(mapQuickInput);
+    if (invalidSeats.length > 0) {
+      alert(`Invalid auditorium seat(s): ${invalidSeats.join(", ")}. Rows A–C have 1–12; rows D–H have 1–10.`);
+      return;
+    }
+    if (!seats.length) return;
+    if (mapActionMode === "cash") {
+      const heldSeatSet = getActiveHeldSeatSet(pendingHolds, effectiveMapShowKey);
+      const blockedSet = new Set(
+        seatBlocks.filter((b) => makeShowSlotKey(b) === effectiveMapShowKey).map((b) => b.seat)
+      );
+      const soldSet = new Set(
+        allBookings.filter((b) => makeShowSlotKey(b) === effectiveMapShowKey).map((b) => b.seat)
+      );
+      const freeSeats = seats.filter((s) => !soldSet.has(s) && !heldSeatSet.has(s) && !blockedSet.has(s));
+      if (!freeSeats.length) {
+        alert("None of those seats are available for cash booking.");
+        return;
+      }
+      const next = sortSeats([...new Set([...mapAvailableSelectedSeats, ...freeSeats])]);
+      if (next.length > 10) {
+        alert("Cash bookings allow at most 10 seats per ticket.");
+        return;
+      }
+      setMapSelectedSeats(next);
+      setMapQuickInput("");
+      return;
+    }
+    setMapSelectedSeats(sortSeats([...new Set([...mapSelectedSeats, ...seats])]));
+    setMapQuickInput("");
+  };
+
+  const createCashBooking = async (event) => {
+    event.preventDefault();
+    if (!activeCashShow) {
+      alert("Choose an active show on the seat map before creating a cash booking.");
+      return;
+    }
+    const selectedSeats = mapAvailableSelectedSeats;
+    if (!selectedSeats.length) {
+      alert("Select 1 to 10 available seats on the map first.");
+      return;
+    }
+    if (selectedSeats.length > 10) {
+      alert("Cash bookings allow up to 10 seats per ticket.");
+      return;
+    }
+    const cashSlotKey = makeShowSlotKey(activeCashShow);
+    const heldSeatSet = getActiveHeldSeatSet(pendingHolds, cashSlotKey);
+    const heldConflicts = selectedSeats.filter((seat) => heldSeatSet.has(seat));
+    if (heldConflicts.length > 0) {
+      alert(`Seat(s) currently held in online checkout: ${heldConflicts.join(", ")}.`);
+      return;
+    }
+    if (!cashCollected) {
+      alert("Confirm that cash has been collected before creating a ticket.");
+      return;
+    }
+
+    const cashBookingId = crypto.randomUUID();
+    setCreatingCashBooking(true);
+    const { data, error } = await supabase.functions.invoke("admin-cash-booking", {
+      body: {
+        bookingId: cashBookingId,
+        showId: activeCashShow.id,
+        customerName: cashCustomerName.trim(),
+        customerEmail: cashCustomerEmail.trim(),
+        seats: selectedSeats,
+        cashCollected: true,
+      },
+    });
+    setCreatingCashBooking(false);
+    if (error || data?.error) {
+      alert(data?.error || await getFunctionErrorMessage(error, "Could not create the cash booking."));
+      return;
+    }
+    setCashCustomerName("");
+    setCashCustomerEmail("");
+    setCashCollected(false);
+    const bookedSet = new Set(selectedSeats);
+    setMapSelectedSeats((prev) => prev.filter((seat) => !bookedSet.has(seat)));
+    if (data.emailSent) alert(`Cash ticket created for ₹${Number(data.totalAmount).toFixed(2)} and emailed to the customer.`);
+    else alert(`Cash booking saved for ₹${Number(data.totalAmount).toFixed(2)}, but the email did not send. Use “Resend ticket” in the bookings table.`);
+    const { data: createdRows } = await supabase
+      .from("bookings")
+      .select(BOOKING_ADMIN_COLUMNS)
+      .eq("booking_id", cashBookingId)
+      .eq("status", "confirmed");
+    if (createdRows?.length) {
+      setAllBookings((prev) => {
+        const createdIds = new Set(createdRows.map((row) => row.id));
+        return [...createdRows, ...prev.filter((row) => !createdIds.has(row.id))];
+      });
+    }
+  };
 
   const handleMapBlockAction = async (targetType) => {
     const targetShow = seatMapShowOptions.find((opt) => opt.key === effectiveMapShowKey);
@@ -948,24 +1032,29 @@ export default function AdminDashboard({ user }) {
       grouped.get(slotKey).seats.push(row.seat);
     }
 
+    const updatedRows = [];
     for (const { row, seats } of grouped.values()) {
-      const { error } = await supabase
+      const { data: updated, error } = await supabase
         .from("seat_blocks")
         .update({ block_reference: trimmedRef || null })
         .eq("movie_title", row.movie_title)
         .eq("theater_name", row.theater_name)
         .eq("show_date", row.show_date)
         .eq("show_time", row.show_time)
-        .in("seat", seats);
+        .in("seat", seats)
+        .select(SEAT_BLOCK_ADMIN_COLUMNS);
       if (error) {
         setSavingRef(false);
         alert(`Could not save reference: ${error.message}`);
         return false;
       }
+      if (updated?.length) updatedRows.push(...updated);
     }
 
     setSavingRef(false);
-    await refreshSeatBlocks();
+    if (updatedRows.length) {
+      setSeatBlocks((prev) => mergeSeatBlockRows(prev, updatedRows));
+    }
     return true;
   };
 
@@ -1416,9 +1505,9 @@ export default function AdminDashboard({ user }) {
             <div className="flex items-start gap-2.5">
               <Lock className="mt-0.5 h-4 w-4 text-[#ff233d]" />
               <div>
-                <h2 className="text-sm font-bold">Interactive seat map — block or unblock seats</h2>
+                <h2 className="text-sm font-bold">Auditorium seat console — block, VIP &amp; cash booking</h2>
                 <p className="mt-1 text-xs text-zinc-400">
-                  Pick a show, click seats or entire rows to block/assign VIP, or click blocked seats (blue/gold) to unblock them in one batch.
+                  Pick a show once, select seats on the map (or type ranges), then choose General Block / Unblock, VIP Reserve, or Cash Booking below.
                 </p>
               </div>
             </div>
@@ -1433,9 +1522,11 @@ export default function AdminDashboard({ user }) {
             seatBlocks={seatBlocks}
             selectedSeats={mapSelectedSeats}
             onChangeSelectedSeats={setMapSelectedSeats}
+            allowBlockedSelection={mapActionMode !== "cash"}
+            maxSeats={mapActionMode === "cash" ? 10 : null}
           />
 
-          <div className="space-y-3 border-t border-zinc-800 pt-4">
+          <div className="space-y-4 border-t border-zinc-800 pt-4">
             <div className="flex flex-wrap items-center gap-2">
               <input
                 value={mapQuickInput}
@@ -1460,214 +1551,204 @@ export default function AdminDashboard({ user }) {
               </button>
             </div>
 
-            <div className="grid gap-2 lg:grid-cols-[minmax(0,1fr)_auto]">
-              <input
-                maxLength={160}
-                value={mapBlockReference}
-                onChange={(e) => setMapBlockReference(e.target.value)}
-                placeholder="Blocked for whom? Reference (optional, e.g. Sponsor, Crew, Ramesh)"
-                aria-label="Reference for whom seats are blocked"
-                className="min-w-[220px] border border-zinc-700 bg-black px-3 py-2 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-[#ff1736]"
-              />
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={savingBlock || mapAvailableSelectedSeats.length === 0}
-                  onClick={() => handleMapBlockAction("manual")}
-                  className="inline-flex min-h-9 items-center gap-1.5 bg-[#ff1736] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#d90024] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
-                >
-                  <Lock className="h-3.5 w-3.5" />
-                  {savingBlock ? "Blocking…" : `Block ${mapAvailableSelectedSeats.length || ""} as general`}
-                </button>
-
-                {mapBlockedSelectedRows.length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={savingRef || bulkUnblocking}
-                      onClick={handleMapSaveReferenceForBlocked}
-                      className="inline-flex min-h-9 items-center gap-1.5 border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-100 transition hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
-                    >
-                      <Save className="h-3.5 w-3.5" />
-                      {savingRef ? "Saving…" : `Save ref (${mapBlockedSelectedRows.length})`}
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={bulkUnblocking || savingRef}
-                      onClick={handleMapUnblockSelected}
-                      className="inline-flex min-h-9 items-center gap-1.5 border border-rose-500/50 bg-rose-950/30 px-4 py-2 text-xs font-bold text-rose-200 transition hover:bg-rose-950/60 disabled:opacity-50 cursor-pointer"
-                    >
-                      <Unlock className="h-3.5 w-3.5" />
-                      {bulkUnblocking ? "Unblocking…" : `Unblock ${mapBlockedSelectedRows.length} seat${mapBlockedSelectedRows.length === 1 ? "" : "s"}`}
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {mapVipAssignableSeats.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/25 bg-amber-500/5 p-3">
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-300">
-                <Crown className="h-3.5 w-3.5" />
-                VIP ({mapVipAssignableSeats.length}):
-              </span>
-              <input
-                maxLength={120}
-                value={mapVipName}
-                onChange={(e) => setMapVipName(e.target.value)}
-                placeholder="VIP guest name *"
-                aria-label="VIP guest name for selected seats"
-                className="min-w-[180px] flex-1 border border-zinc-700 bg-black px-3 py-2 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-[#ff1736]"
-              />
-              <input
-                maxLength={200}
-                value={mapVipNotes}
-                onChange={(e) => setMapVipNotes(e.target.value)}
-                placeholder="Notes (optional)"
-                aria-label="VIP notes for selected seats"
-                className="min-w-[160px] flex-1 border border-zinc-700 bg-black px-3 py-2 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-[#ff1736]"
-              />
-              <button
-                type="button"
-                disabled={savingBlock || !mapVipName.trim()}
-                onClick={() => handleMapBlockAction("vip")}
-                className="inline-flex min-h-9 items-center gap-1.5 bg-amber-500 px-3.5 py-2 text-xs font-bold text-black transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
-              >
-                <Crown className="h-3.5 w-3.5" />
-                {savingBlock ? "Saving…" : `Reserve ${mapVipAssignableSeats.length} for VIP`}
-              </button>
-            </div>
-          )}
-        </section>
-
-        <form onSubmit={createCashBooking} className="space-y-4 rounded-2xl border border-zinc-800 bg-zinc-950 p-4 sm:p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex items-start gap-2.5">
-              <Ticket className="mt-0.5 h-4 w-4 text-[#ff233d]" />
-              <div>
-                <h2 className="text-sm font-bold">Cash booking</h2>
-                <p className="mt-1 text-xs text-zinc-400">Select an active show, click seats on the interactive map (or type them), collect cash, and email a confirmed M‑Ticket.</p>
-              </div>
-            </div>
-            {Number(ticketPrice) > 0 && cashParsedSeats.seats.length > 0 && (
-              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-bold text-emerald-300">
-                Collect ₹{(cashParsedSeats.seats.length * Number(ticketPrice)).toFixed(2)} ({cashParsedSeats.seats.length} × ₹{Number(ticketPrice).toFixed(2)})
-              </span>
-            )}
-          </div>
-
-          <div className="grid gap-5 xl:grid-cols-[340px_minmax(0,1fr)]">
-            <div className="space-y-3">
-              <select
-                required
-                value={cashShowId}
-                onChange={(event) => {
-                  setCashShowId(event.target.value);
-                  setCashSeats("");
-                }}
-                className="w-full min-w-0 border border-zinc-700 bg-black px-3 py-2 text-sm text-white outline-none focus:border-[#ff1736]"
-                aria-label="Show for cash booking"
-              >
-                <option value="">Select show</option>
-                {blockScheduleOptions.map((show) => (
-                  <option key={show.id} value={show.id}>
-                    {show.movie_title} · {show.theater_name} · {formatShowDateLong(show.show_date)} · {formatShowTime(show.show_time)}
-                  </option>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800/80 pt-3">
+              <div role="tablist" aria-label="Seat console actions" className="flex flex-wrap gap-2">
+                {[
+                  ["block", "Block / Unblock", Lock],
+                  ["vip", "VIP Block", Crown],
+                  ["cash", "Cash Booking", Ticket],
+                ].map(([modeKey, label, Icon]) => (
+                  <button
+                    key={modeKey}
+                    type="button"
+                    role="tab"
+                    aria-selected={mapActionMode === modeKey}
+                    onClick={() => switchMapActionMode(modeKey)}
+                    className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                      mapActionMode === modeKey
+                        ? "border-[#ff1736] bg-[#ff1736] text-white"
+                        : "border-zinc-700 bg-black text-zinc-300 hover:border-zinc-500 hover:text-white"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {label}
+                  </button>
                 ))}
-              </select>
-
-              <input
-                required
-                maxLength={120}
-                value={cashCustomerName}
-                onChange={(event) => setCashCustomerName(event.target.value)}
-                placeholder="Customer name"
-                className="w-full min-w-0 border border-zinc-700 bg-black px-3 py-2 text-sm text-white placeholder:text-zinc-600 outline-none focus:border-[#ff1736]"
-              />
-
-              <input
-                required
-                type="email"
-                maxLength={254}
-                value={cashCustomerEmail}
-                onChange={(event) => setCashCustomerEmail(event.target.value)}
-                placeholder="Customer email"
-                className="w-full min-w-0 border border-zinc-700 bg-black px-3 py-2 text-sm text-white placeholder:text-zinc-600 outline-none focus:border-[#ff1736]"
-              />
-
-              <div>
-                <input
-                  required
-                  value={cashSeats}
-                  onChange={(event) => setCashSeats(event.target.value)}
-                  placeholder="Click seats on map or type A1, A2"
-                  aria-label="Seats for cash booking"
-                  className="w-full min-w-0 border border-zinc-700 bg-black px-3 py-2 text-sm uppercase text-white placeholder:normal-case placeholder:text-zinc-600 outline-none focus:border-[#ff1736]"
-                />
-                {cashParsedSeats.invalidSeats.length > 0 && (
-                  <p className="mt-1 text-[11px] text-rose-400">
-                    Invalid seat(s): {cashParsedSeats.invalidSeats.join(", ")}
-                  </p>
-                )}
-                {cashParsedSeats.seats.length > 10 && (
-                  <p className="mt-1 text-[11px] text-rose-400">
-                    Max 10 seats allowed per cash booking ({cashParsedSeats.seats.length} entered).
-                  </p>
-                )}
               </div>
 
-              <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={cashCollected}
-                  onChange={(event) => setCashCollected(event.target.checked)}
-                  className="accent-[#ff1736]"
-                />
-                I confirm the cash has been collected.
-              </label>
-
-              <button
-                type="submit"
-                disabled={creatingCashBooking || !cashShowId || !cashCollected}
-                className="inline-flex min-h-10 w-full items-center justify-center gap-2 bg-[#ff1736] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#d90024] disabled:opacity-50 cursor-pointer"
-              >
-                <Ticket className="h-4 w-4" />
-                {creatingCashBooking
-                  ? "Creating ticket…"
-                  : `Create cash M‑Ticket${cashParsedSeats.seats.length ? ` (${cashParsedSeats.seats.length})` : ""}`}
-              </button>
-
-              <p className="text-[11px] text-zinc-500">
-                The ticket appears for a signed-in Google account using the same email address. Cash bookings reserve seats immediately.
-              </p>
-            </div>
-
-            <div className="min-w-0">
-              {cashShowSlotKey ? (
-                <AdminSeatMapPicker
-                  showOptions={seatMapShowOptions}
-                  selectedShowKey={cashShowSlotKey}
-                  onSelectShowKey={() => {}}
-                  allBookings={allBookings}
-                  pendingHolds={pendingHolds}
-                  seatBlocks={seatBlocks}
-                  selectedSeats={cashParsedSeats.seats}
-                  onChangeSelectedSeats={(nextSeats) => setCashSeats(nextSeats.join(", "))}
-                  allowBlockedSelection={false}
-                  hideShowSelect={true}
-                  maxSeats={10}
-                />
-              ) : (
-                <div className="flex min-h-48 items-center justify-center rounded-xl border border-dashed border-zinc-800 bg-black/50 p-6 text-center text-xs text-zinc-500">
-                  Select an active show on the left to load the interactive 86-seat layout for cash booking.
-                </div>
+              {mapActionMode === "cash" && Number(ticketPrice) > 0 && mapAvailableSelectedSeats.length > 0 && (
+                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-bold text-emerald-300">
+                  Collect ₹{(mapAvailableSelectedSeats.length * Number(ticketPrice)).toFixed(2)} ({mapAvailableSelectedSeats.length} × ₹{Number(ticketPrice).toFixed(2)})
+                </span>
               )}
             </div>
+
+            {mapActionMode === "block" && (
+              <div className="grid gap-2 lg:grid-cols-[minmax(0,1fr)_auto]">
+                <input
+                  maxLength={160}
+                  value={mapBlockReference}
+                  onChange={(e) => setMapBlockReference(e.target.value)}
+                  placeholder="Blocked for whom? Reference (optional, e.g. Sponsor, Crew, Ramesh)"
+                  aria-label="Reference for whom seats are blocked"
+                  className="min-w-[220px] border border-zinc-700 bg-black px-3 py-2 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-[#ff1736]"
+                />
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={savingBlock || mapAvailableSelectedSeats.length === 0}
+                    onClick={() => handleMapBlockAction("manual")}
+                    className="inline-flex min-h-9 items-center gap-1.5 bg-[#ff1736] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#d90024] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                  >
+                    <Lock className="h-3.5 w-3.5" />
+                    {savingBlock ? "Blocking…" : `Block ${mapAvailableSelectedSeats.length || ""} seat${mapAvailableSelectedSeats.length === 1 ? "" : "s"}`}
+                  </button>
+
+                  {mapBlockedSelectedRows.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={savingRef || bulkUnblocking}
+                        onClick={handleMapSaveReferenceForBlocked}
+                        className="inline-flex min-h-9 items-center gap-1.5 border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-100 transition hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        {savingRef ? "Saving…" : `Save ref (${mapBlockedSelectedRows.length})`}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={bulkUnblocking || savingRef}
+                        onClick={handleMapUnblockSelected}
+                        className="inline-flex min-h-9 items-center gap-1.5 border border-rose-500/50 bg-rose-950/30 px-4 py-2 text-xs font-bold text-rose-200 transition hover:bg-rose-950/60 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Unlock className="h-3.5 w-3.5" />
+                        {bulkUnblocking ? "Unblocking…" : `Unblock ${mapBlockedSelectedRows.length} seat${mapBlockedSelectedRows.length === 1 ? "" : "s"}`}
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {mapActionMode === "vip" && (
+              <div className="space-y-3 rounded-xl border border-amber-500/25 bg-amber-500/5 p-3.5">
+                <div className="grid gap-2.5 sm:grid-cols-3">
+                  <input
+                    maxLength={120}
+                    value={mapVipName}
+                    onChange={(e) => setMapVipName(e.target.value)}
+                    placeholder="VIP guest name *"
+                    aria-label="VIP guest name for selected seats"
+                    className="min-w-0 border border-zinc-700 bg-black px-3 py-2 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-[#ff1736]"
+                  />
+                  <input
+                    maxLength={200}
+                    value={mapVipNotes}
+                    onChange={(e) => setMapVipNotes(e.target.value)}
+                    placeholder="Notes (role, phone — optional)"
+                    aria-label="VIP notes for selected seats"
+                    className="min-w-0 border border-zinc-700 bg-black px-3 py-2 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-[#ff1736]"
+                  />
+                  <input
+                    maxLength={160}
+                    value={mapBlockReference}
+                    onChange={(e) => setMapBlockReference(e.target.value)}
+                    placeholder="Reference (optional)"
+                    aria-label="VIP block reference"
+                    className="min-w-0 border border-zinc-700 bg-black px-3 py-2 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-[#ff1736]"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] text-zinc-400">
+                    {mapVipAssignableSeats.length > 0
+                      ? `${mapVipAssignableSeats.length} seat${mapVipAssignableSeats.length === 1 ? "" : "s"} ready for complimentary VIP assignment (manual blocks selected will also promote to VIP).`
+                      : "Click available or general-blocked seats on the map above to assign them to a VIP."}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={savingBlock || !mapVipName.trim() || mapVipAssignableSeats.length === 0}
+                      onClick={() => handleMapBlockAction("vip")}
+                      className="inline-flex min-h-9 items-center gap-1.5 bg-amber-500 px-4 py-2 text-xs font-bold text-black transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                    >
+                      <Crown className="h-3.5 w-3.5" />
+                      {savingBlock ? "Saving…" : `Reserve ${mapVipAssignableSeats.length || ""} for VIP`}
+                    </button>
+                    {mapBlockedSelectedRows.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={bulkUnblocking}
+                        onClick={handleMapUnblockSelected}
+                        className="inline-flex min-h-9 items-center gap-1.5 border border-rose-500/50 bg-rose-950/30 px-3.5 py-2 text-xs font-bold text-rose-200 transition hover:bg-rose-950/60 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Unlock className="h-3.5 w-3.5" />
+                        {bulkUnblocking ? "Unblocking…" : `Unblock (${mapBlockedSelectedRows.length})`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {mapActionMode === "cash" && (
+              <form onSubmit={createCashBooking} className="space-y-3 rounded-xl border border-zinc-800 bg-black/50 p-3.5">
+                {!activeCashShow ? (
+                  <p className="text-xs text-amber-300">
+                    The selected show is inactive. Choose an active show in the dropdown above (or activate it in Shows) to record a cash booking.
+                  </p>
+                ) : (
+                  <>
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      <input
+                        required
+                        maxLength={120}
+                        value={cashCustomerName}
+                        onChange={(event) => setCashCustomerName(event.target.value)}
+                        placeholder="Customer name *"
+                        className="min-w-0 border border-zinc-700 bg-black px-3 py-2 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-[#ff1736]"
+                      />
+                      <input
+                        required
+                        type="email"
+                        maxLength={254}
+                        value={cashCustomerEmail}
+                        onChange={(event) => setCashCustomerEmail(event.target.value)}
+                        placeholder="Customer email *"
+                        className="min-w-0 border border-zinc-700 bg-black px-3 py-2 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-[#ff1736]"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={cashCollected}
+                          onChange={(event) => setCashCollected(event.target.checked)}
+                          className="accent-[#ff1736]"
+                        />
+                        I confirm the cash has been collected ({mapAvailableSelectedSeats.length}/10 seats selected).
+                      </label>
+                      <button
+                        type="submit"
+                        disabled={creatingCashBooking || !cashCollected || mapAvailableSelectedSeats.length === 0}
+                        className="inline-flex min-h-9 items-center gap-1.5 bg-[#ff1736] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#d90024] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                      >
+                        <Ticket className="h-3.5 w-3.5" />
+                        {creatingCashBooking
+                          ? "Creating ticket…"
+                          : `Create cash M‑Ticket${mapAvailableSelectedSeats.length ? ` (${mapAvailableSelectedSeats.length})` : ""}`}
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-zinc-500">
+                      Ticket appears for a signed-in Google account with the same email and generates one shared QR for all {mapAvailableSelectedSeats.length || "selected"} seats.
+                    </p>
+                  </>
+                )}
+              </form>
+            )}
           </div>
-        </form>
+        </section>
 
         <form onSubmit={saveTicketPrice} className="flex flex-col gap-3 rounded-2xl border border-zinc-800 bg-zinc-950 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
           <div className="flex items-start gap-2.5">

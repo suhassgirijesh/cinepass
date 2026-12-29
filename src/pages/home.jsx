@@ -29,7 +29,12 @@ export default function Home({ selectedCity }) {
 
   useEffect(() => {
     let active = true;
-    const fetchSchedule = async () => {
+    let lastFetchedAt = 0;
+    const fetchSchedule = async (force = false) => {
+      if (!force && document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (!force && now - lastFetchedAt < 15000) return;
+      lastFetchedAt = now;
       const { data, error } = await supabase.from("shows").select("movie_title,theater_name,show_date,show_time").eq("is_active", true).order("show_date").order("show_time");
       if (!active) return;
       if (error) {
@@ -40,15 +45,18 @@ export default function Home({ selectedCity }) {
       }
       setScheduleLoaded(true);
     };
-    fetchSchedule();
+    fetchSchedule(true);
     const channel = supabase
       .channel("home-live-show-schedule")
-      .on("postgres_changes", { event: "*", schema: "public", table: "shows" }, fetchSchedule)
+      .on("postgres_changes", { event: "*", schema: "public", table: "shows" }, () => fetchSchedule(true))
       .subscribe();
-    window.addEventListener("focus", fetchSchedule);
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") fetchSchedule();
+    };
+    document.addEventListener("visibilitychange", refreshWhenVisible);
     return () => {
       active = false;
-      window.removeEventListener("focus", fetchSchedule);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
       supabase.removeChannel(channel);
     };
   }, []);

@@ -15,16 +15,18 @@ export default function AdminSeatMapPicker({
   hideShowSelect = false,
   maxSeats = null,
 }) {
+  const hasPendingHolds = (pendingHolds || []).length > 0;
   const [nowMs, setNowMs] = useState(0);
 
   useEffect(() => {
+    if (!hasPendingHolds) return undefined;
     const startTimer = window.setTimeout(() => setNowMs(Date.now()), 0);
     const interval = window.setInterval(() => setNowMs(Date.now()), 15000);
     return () => {
       window.clearTimeout(startTimer);
       window.clearInterval(interval);
     };
-  }, []);
+  }, [hasPendingHolds]);
 
   const seatStatusMap = useMemo(() => {
     const map = new Map();
