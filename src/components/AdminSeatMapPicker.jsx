@@ -51,7 +51,10 @@ export default function AdminSeatMapPicker({
       if (!map.has(block.seat)) {
         map.set(block.seat, {
           kind: block.block_type === "vip" ? "vip" : "manual",
-          label: block.block_type === "vip" ? block.vip_name : "General manual block",
+          label:
+            block.block_type === "vip"
+              ? block.vip_name
+              : block.block_reference || "",
           block,
         });
       }
@@ -139,15 +142,16 @@ export default function AdminSeatMapPicker({
     const isLocked = kind === "sold" || kind === "held";
     const isSelected = selectedSet.has(seatId);
 
+    const vipExtra = info?.block?.block_reference || info?.block?.vip_notes;
     const title =
       kind === "sold"
         ? `Seat ${seatId} · Sold (${info.label})`
         : kind === "held"
           ? `Seat ${seatId} · Held in checkout (${info.label})`
           : kind === "vip"
-            ? `Seat ${seatId} · VIP: ${info.label} (click to select)`
+            ? `Seat ${seatId} · VIP: ${info.label}${vipExtra ? ` (${vipExtra})` : ""} (click to select)`
             : kind === "manual"
-              ? `Seat ${seatId} · Manually blocked (click to select)`
+              ? `Seat ${seatId} · ${info.label ? `Blocked for: ${info.label}` : "Manually blocked"} (click to select)`
               : `Seat ${seatId} · Available (click to select)`;
 
     let colorClass = "border border-[#DC1C24]/70 text-[#EF232C] hover:bg-[#DC1C24]/20 cursor-pointer";

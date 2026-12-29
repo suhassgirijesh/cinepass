@@ -69,12 +69,17 @@ export default function AdminDashboard({ user }) {
   const [selectedMapShowKey, setSelectedMapShowKey] = useState("");
   const [mapSelectedSeats, setMapSelectedSeats] = useState([]);
   const [mapQuickInput, setMapQuickInput] = useState("");
+  const [mapBlockReference, setMapBlockReference] = useState("");
   const [mapVipName, setMapVipName] = useState("");
   const [mapVipNotes, setMapVipNotes] = useState("");
   const [blockListShowFilter, setBlockListShowFilter] = useState("all");
   const [blockListFilter, setBlockListFilter] = useState("all");
+  const [blockListSearch, setBlockListSearch] = useState("");
   const [selectedListBlockKeys, setSelectedListBlockKeys] = useState([]);
   const [bulkUnblocking, setBulkUnblocking] = useState(false);
+  const [editingRefBlockKey, setEditingRefBlockKey] = useState(null);
+  const [editBlockReference, setEditBlockReference] = useState("");
+  const [savingRef, setSavingRef] = useState(false);
   const [assigningBlockKey, setAssigningBlockKey] = useState(null);
   const [assignVipName, setAssignVipName] = useState("");
   const [assignVipNotes, setAssignVipNotes] = useState("");
@@ -317,7 +322,13 @@ export default function AdminDashboard({ user }) {
     blockType: targetType = "manual",
     vipName = "",
     vipNotes = "",
+    blockReference = "",
   }) => {
+    const trimmedReference = blockReference.trim();
+    if (trimmedReference.length > 160) {
+      alert("Reference must be 160 characters or fewer.");
+      return { ok: false };
+    }
     const { seats, invalidSeats } = parseSeatList(rawSeats);
     if (invalidSeats.length > 0 || seats.length === 0) {
       alert(
@@ -398,6 +409,7 @@ export default function AdminDashboard({ user }) {
         block_type: targetType,
         vip_name: targetType === "vip" ? trimmedVipName : null,
         vip_notes: targetType === "vip" ? (trimmedVipNotes || null) : null,
+        block_reference: trimmedReference || null,
       }));
       const { error: insertError } = await supabase.from("seat_blocks").insert(insertRows);
       if (insertError) {
@@ -781,18 +793,26 @@ export default function AdminDashboard({ user }) {
   }, [seatBlocks]);
 
   const filteredSeatBlocks = useMemo(() => {
+    const search = blockListSearch.trim().toLowerCase();
     const list = seatBlocks.filter((block) => {
       if (blockListShowFilter !== "all" && makeShowSlotKey(block) !== blockListShowFilter) return false;
-      if (blockListFilter === "vip") return block.block_type === "vip";
-      if (blockListFilter === "manual") return block.block_type !== "vip";
-      return true;
+      if (blockListFilter === "vip" && block.block_type !== "vip") return false;
+      if (blockListFilter === "manual" && block.block_type === "vip") return false;
+      if (!search) return true;
+      return (
+        (block.seat || "").toLowerCase().includes(search) ||
+        (block.block_reference || "").toLowerCase().includes(search) ||
+        (block.vip_name || "").toLowerCase().includes(search) ||
+        (block.vip_notes || "").toLowerCase().includes(search) ||
+        (block.movie_title || "").toLowerCase().includes(search)
+      );
     });
     return [...list].sort((a, b) => {
       const showCmp = `${a.show_date} ${a.show_time}`.localeCompare(`${b.show_date} ${b.show_time}`);
       if (showCmp !== 0) return showCmp;
       return compareSeats(a.seat, b.seat);
     });
-  }, [seatBlocks, blockListShowFilter, blockListFilter]);
+  }, [seatBlocks, blockListShowFilter, blockListFilter, blockListSearch]);
 
   const handleMapBlockAction = async (targetType) => {
     const targetShow = seatMapShowOptions.find((opt) => opt.key === effectiveMapShowKey);
@@ -813,15 +833,93 @@ export default function AdminDashboard({ user }) {
       blockType: targetType,
       vipName: mapVipName,
       vipNotes: mapVipNotes,
+      blockReference: mapBlockReference,
     });
     setSavingBlock(false);
     if (result.ok) {
       const doneSet = new Set(targetSeats);
       setMapSelectedSeats((prev) => prev.filter((seat) => !doneSet.has(seat)));
+      setMapBlockReference("");
       if (targetType === "vip") {
         setMapVipName("");
         setMapVipNotes("");
       }
+    }
+  };
+
+  const updateSeatBlocksReference = async (targetRows, rawReference) => {
+    if (!targetRows?.length) return false;
+    const trimmedRef = rawReference.trim();
+    if (trimmedRef.length > 160) {
+      alert("Reference must be 160 characters or fewer.");
+      return false;
+    }
+
+    setSavingRef(true);
+    const grouped = new Map();
+    for (const row of targetRows) {
+      const slotKey = makeShowSlotKey(row);
+      if (!grouped.has(slotKey)) {
+        grouped.set(slotKey, { row, seats: [] });
+      }
+      grouped.get(slotKey).seats.push(row.seat);
+    }
+
+    for (const { row, seats } of grouped.values()) {
+      const { error } = await supabase
+        .from("seat_blocks")
+        .update({ block_reference: trimmedRef || null })
+        .eq("movie_title", row.movie_title)
+        .eq("theater_name", row.theater_name)
+        .eq("show_date", row.show_date)
+        .eq("show_time", row.show_time)
+        .in("seat", seats);
+      if (error) {
+        setSavingRef(false);
+        alert(`Could not save reference: ${error.message}`);
+        return false;
+      }
+    }
+
+    setSavingRef(false);
+    await refreshSeatBlocks();
+    return true;
+  };
+
+  const handleMapSaveReferenceForBlocked = async () => {
+    if (!mapBlockedSelectedRows.length) return;
+    const ok = await updateSeatBlocksReference(mapBlockedSelectedRows, mapBlockReference);
+    if (ok) {
+      const doneSet = new Set(mapBlockedSelectedRows.map((row) => row.seat));
+      setMapSelectedSeats((prev) => prev.filter((seat) => !doneSet.has(seat)));
+      setMapBlockReference("");
+    }
+  };
+
+  const startEditingReference = (block) => {
+    setAssigningBlockKey(null);
+    setEditingRefBlockKey(makeBlockKey(block));
+    setEditBlockReference(block.block_reference || "");
+  };
+
+  const saveEditReference = async (block) => {
+    const ok = await updateSeatBlocksReference([block], editBlockReference);
+    if (ok) {
+      setEditingRefBlockKey(null);
+      setEditBlockReference("");
+    }
+  };
+
+  const handleBulkSetReference = async (targetRows) => {
+    if (!targetRows.length) return;
+    const promptValue = window.prompt(
+      `Set reference ("blocked for") for ${targetRows.length} selected seat(s). Leave blank to clear:`,
+      ""
+    );
+    if (promptValue === null) return;
+    const ok = await updateSeatBlocksReference(targetRows, promptValue);
+    if (ok) {
+      setSelectedListBlockKeys([]);
     }
   };
 
@@ -1248,7 +1346,7 @@ export default function AdminDashboard({ user }) {
             onChangeSelectedSeats={setMapSelectedSeats}
           />
 
-          <div className="grid gap-3 border-t border-zinc-800 pt-4 lg:grid-cols-[minmax(0,1fr)_auto]">
+          <div className="space-y-3 border-t border-zinc-800 pt-4">
             <div className="flex flex-wrap items-center gap-2">
               <input
                 value={mapQuickInput}
@@ -1273,28 +1371,51 @@ export default function AdminDashboard({ user }) {
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={savingBlock || mapAvailableSelectedSeats.length === 0}
-                onClick={() => handleMapBlockAction("manual")}
-                className="inline-flex min-h-9 items-center gap-1.5 bg-[#ff1736] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#d90024] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
-              >
-                <Lock className="h-3.5 w-3.5" />
-                {savingBlock ? "Blocking…" : `Block ${mapAvailableSelectedSeats.length || ""} as general`}
-              </button>
+            <div className="grid gap-2 lg:grid-cols-[minmax(0,1fr)_auto]">
+              <input
+                maxLength={160}
+                value={mapBlockReference}
+                onChange={(e) => setMapBlockReference(e.target.value)}
+                placeholder="Blocked for whom? Reference (optional, e.g. Sponsor, Crew, Ramesh)"
+                aria-label="Reference for whom seats are blocked"
+                className="min-w-[220px] border border-zinc-700 bg-black px-3 py-2 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-[#ff1736]"
+              />
 
-              {mapBlockedSelectedRows.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  disabled={bulkUnblocking}
-                  onClick={handleMapUnblockSelected}
-                  className="inline-flex min-h-9 items-center gap-1.5 border border-rose-500/50 bg-rose-950/30 px-4 py-2 text-xs font-bold text-rose-200 transition hover:bg-rose-950/60 disabled:opacity-50 cursor-pointer"
+                  disabled={savingBlock || mapAvailableSelectedSeats.length === 0}
+                  onClick={() => handleMapBlockAction("manual")}
+                  className="inline-flex min-h-9 items-center gap-1.5 bg-[#ff1736] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#d90024] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
                 >
-                  <Unlock className="h-3.5 w-3.5" />
-                  {bulkUnblocking ? "Unblocking…" : `Unblock ${mapBlockedSelectedRows.length} seat${mapBlockedSelectedRows.length === 1 ? "" : "s"}`}
+                  <Lock className="h-3.5 w-3.5" />
+                  {savingBlock ? "Blocking…" : `Block ${mapAvailableSelectedSeats.length || ""} as general`}
                 </button>
-              )}
+
+                {mapBlockedSelectedRows.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={savingRef || bulkUnblocking}
+                      onClick={handleMapSaveReferenceForBlocked}
+                      className="inline-flex min-h-9 items-center gap-1.5 border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-100 transition hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      {savingRef ? "Saving…" : `Save ref (${mapBlockedSelectedRows.length})`}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={bulkUnblocking || savingRef}
+                      onClick={handleMapUnblockSelected}
+                      className="inline-flex min-h-9 items-center gap-1.5 border border-rose-500/50 bg-rose-950/30 px-4 py-2 text-xs font-bold text-rose-200 transition hover:bg-rose-950/60 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Unlock className="h-3.5 w-3.5" />
+                      {bulkUnblocking ? "Unblocking…" : `Unblock ${mapBlockedSelectedRows.length} seat${mapBlockedSelectedRows.length === 1 ? "" : "s"}`}
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </div>
 
@@ -1463,6 +1584,20 @@ export default function AdminDashboard({ user }) {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center rounded-lg border border-zinc-800 bg-black px-2.5 py-1">
+                <Search className="mr-1.5 h-3.5 w-3.5 text-zinc-500" />
+                <input
+                  type="text"
+                  value={blockListSearch}
+                  onChange={(event) => {
+                    setBlockListSearch(event.target.value);
+                    setSelectedListBlockKeys([]);
+                  }}
+                  placeholder="Search seat or reference…"
+                  aria-label="Search blocked seats or reference"
+                  className="w-36 bg-transparent text-[11px] text-white placeholder:text-zinc-500 outline-none sm:w-44"
+                />
+              </div>
               <select
                 value={blockListShowFilter}
                 onChange={(event) => {
@@ -1501,19 +1636,30 @@ export default function AdminDashboard({ user }) {
                 </button>
               ))}
               {visibleSelectedBlockRows.length > 0 && (
-                <button
-                  type="button"
-                  disabled={bulkUnblocking}
-                  onClick={async () => {
-                    setBulkUnblocking(true);
-                    await bulkUnblockBlockRows(visibleSelectedBlockRows);
-                    setBulkUnblocking(false);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-rose-500/50 bg-rose-950/30 px-2.5 py-1 text-[11px] font-bold text-rose-200 hover:bg-rose-950/60 disabled:opacity-50 cursor-pointer"
-                >
-                  <Unlock className="h-3 w-3" />
-                  {bulkUnblocking ? "Unblocking…" : `Unblock selected (${visibleSelectedBlockRows.length})`}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    disabled={savingRef || bulkUnblocking}
+                    onClick={() => handleBulkSetReference(visibleSelectedBlockRows)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Save className="h-3 w-3" />
+                    {savingRef ? "Saving…" : `Set ref (${visibleSelectedBlockRows.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkUnblocking || savingRef}
+                    onClick={async () => {
+                      setBulkUnblocking(true);
+                      await bulkUnblockBlockRows(visibleSelectedBlockRows);
+                      setBulkUnblocking(false);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-500/50 bg-rose-950/30 px-2.5 py-1 text-[11px] font-bold text-rose-200 hover:bg-rose-950/60 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Unlock className="h-3 w-3" />
+                    {bulkUnblocking ? "Unblocking…" : `Unblock selected (${visibleSelectedBlockRows.length})`}
+                  </button>
+                </>
               )}
               <button
                 type="button"
@@ -1555,6 +1701,7 @@ export default function AdminDashboard({ user }) {
               const blockKey = makeBlockKey(block);
               const isVip = block.block_type === "vip";
               const isAssigning = assigningBlockKey === blockKey;
+              const isEditingRef = editingRefBlockKey === blockKey;
               const isChecked = selectedListKeySet.has(blockKey);
               return <div key={blockKey} className="space-y-2 px-4 py-3 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1579,12 +1726,27 @@ export default function AdminDashboard({ user }) {
                         VIP · {block.vip_name}
                       </span>
                     )}
+                    {block.block_reference && (
+                      <span className="inline-flex items-center rounded-full border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-semibold text-zinc-200">
+                        For: {block.block_reference}
+                      </span>
+                    )}
+                    {isVip && block.vip_notes && (
+                      <span className="text-[11px] text-zinc-400">({block.vip_notes})</span>
+                    )}
                     <span className="text-zinc-600">·</span>
                     <span className="text-zinc-300">{block.movie_title}</span>
                     <span className="text-zinc-600">·</span>
                     <span className="text-zinc-400">{block.theater_name}, {formatShowDateLong(block.show_date)} · {formatShowTime(block.show_time)}</span>
                   </div>
                   <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => startEditingReference(block)}
+                      className="text-zinc-300 transition hover:text-white cursor-pointer"
+                    >
+                      {block.block_reference ? "Edit ref" : "Add ref"}
+                    </button>
                     {!isVip && (
                       <button
                         type="button"
@@ -1598,6 +1760,42 @@ export default function AdminDashboard({ user }) {
                     <button type="button" onClick={() => removeSeatBlock(block)} disabled={releasingBlockKey === blockKey} className="inline-flex items-center gap-1.5 text-zinc-400 transition hover:text-[#ff5368] disabled:cursor-wait disabled:opacity-50 cursor-pointer" aria-label={`Unblock seat ${block.seat}`}><Unlock className="h-3.5 w-3.5" />{releasingBlockKey === blockKey ? "Unblocking…" : "Unblock seat"}</button>
                   </div>
                 </div>
+                {isEditingRef && (
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-800 bg-black p-2.5">
+                    <input
+                      value={editBlockReference}
+                      maxLength={160}
+                      onChange={(e) => setEditBlockReference(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          saveEditReference(block);
+                        }
+                      }}
+                      placeholder="Blocked for whom? (leave blank to clear)"
+                      aria-label={`Reference for seat ${block.seat}`}
+                      className="min-w-[200px] flex-1 rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#ff1736]"
+                    />
+                    <button
+                      type="button"
+                      disabled={savingRef}
+                      onClick={() => saveEditReference(block)}
+                      className="rounded bg-[#ff1736] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#d90024] disabled:opacity-50 cursor-pointer"
+                    >
+                      {savingRef ? "Saving…" : "Save ref"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingRefBlockKey(null);
+                        setEditBlockReference("");
+                      }}
+                      className="rounded border border-zinc-700 px-3 py-1.5 text-[11px] text-zinc-300 hover:bg-zinc-800 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
                 {isAssigning && (
                   <div className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-800 bg-black p-2.5">
                     <input
