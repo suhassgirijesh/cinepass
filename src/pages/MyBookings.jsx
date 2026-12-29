@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { supabase } from "../supabaseClient";
 import { MOVIE_EDITORIAL } from "../data/mockdata";
+import { compareSeats } from "../utils/seatBlocks";
 import { QRCodeSVG } from "qrcode.react";
 
 export default function MyBookings({ user }) {
@@ -104,6 +105,7 @@ export default function MyBookings({ user }) {
                 theaterName: row.theater_name,
                 date: row.show_date,
                 time: row.show_time,
+                ticketToken: row.ticket_token || null,
                 seats: [],
                 totalAmount: 0,
                 customerName: row.customer_name || user.email || "Guest",
@@ -112,11 +114,21 @@ export default function MyBookings({ user }) {
                 paymentMethod: row.payment_method || "razorpay",
               };
             }
+            if (!acc[row.booking_id].ticketToken && row.ticket_token) {
+              acc[row.booking_id].ticketToken = row.ticket_token;
+            }
             acc[row.booking_id].seats.push({ label: row.seat, token: row.ticket_token, scannedAt: row.scanned_at });
             acc[row.booking_id].totalAmount += Number(row.price || 0);
             return acc;
           }, {})
-        );
+        ).map((ticket) => {
+          const sortedSeats = [...ticket.seats].sort((a, b) => compareSeats(a.label, b.label));
+          return {
+            ...ticket,
+            seats: sortedSeats,
+            allScanned: sortedSeats.length > 0 && sortedSeats.every((seat) => Boolean(seat.scannedAt)),
+          };
+        });
         setMyTickets(grouped);
         const callbackConfirmed = paymentBookingId && data.some((row) => row.booking_id === paymentBookingId);
         if (confirmedByCheck || callbackConfirmed) {
@@ -291,24 +303,33 @@ export default function MyBookings({ user }) {
                     </div>
                     <div>
                       <span className="text-zinc-500">
-                        Seats ({ticket.seats.length})
+                        Members &amp; Seats ({ticket.seats.length})
                       </span>
                       <p className="font-bold text-rose-400 mt-0.5">
-                        {ticket.seats.map((seat) => seat.label).sort().join(", ")}
+                        {ticket.seats.map((seat) => seat.label).join(", ")}
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap gap-3">
-                    {ticket.seats.map((seat) => (
-                      <div key={seat.label} className="flex items-center gap-3 rounded-xl border border-zinc-800 bg-white p-2.5 text-zinc-950">
-                        {seat.token ? <QRCodeSVG value={seat.token} size={88} level="M" includeMargin /> : <QrCode className="m-5 h-8 w-8" />}
-                        <div className="pr-2">
-                          <p className="text-[10px] font-bold uppercase tracking-wide">Seat {seat.label}</p>
-                          <p className="mt-1 text-[10px] text-zinc-600">{seat.scannedAt ? "Scanned" : "Show this QR at entry"}</p>
-                        </div>
-                      </div>
-                    ))}
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-4 rounded-xl border border-zinc-800 bg-white p-3.5 text-zinc-950">
+                    {ticket.ticketToken ? (
+                      <QRCodeSVG value={ticket.ticketToken} size={108} level="M" includeMargin className="shrink-0" />
+                    ) : (
+                      <QrCode className="m-5 h-8 w-8 shrink-0" />
+                    )}
+                    <div className="space-y-1">
+                      <span className="inline-flex items-center rounded-full bg-zinc-900 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-white">
+                        Admits {ticket.seats.length} {ticket.seats.length === 1 ? "Member" : "Members"}
+                      </span>
+                      <p className="text-xs font-extrabold tracking-wide text-zinc-900">
+                        Seats: {ticket.seats.map((seat) => seat.label).join(", ")}
+                      </p>
+                      <p className="text-[11px] font-medium text-zinc-600">
+                        {ticket.allScanned
+                          ? "Checked in · This QR has already been scanned"
+                          : "One QR covers all seats in this purchase — show once at entry"}
+                      </p>
+                    </div>
                   </div>
 
                   <div className="flex items-center justify-between text-xs text-zinc-400 pt-1">
@@ -317,7 +338,8 @@ export default function MyBookings({ user }) {
                       <strong className="text-zinc-200">
                         {ticket.customerName}
                       </strong>{" "}
-                      {ticket.customerPhone ? `(${ticket.customerPhone})` : ""}
+                      · {ticket.seats.length} {ticket.seats.length === 1 ? "member" : "members"}
+                      {ticket.customerPhone ? ` (${ticket.customerPhone})` : ""}
                     </span>
                     <span className="flex items-center gap-1.5 text-emerald-400 font-semibold">
                       <QrCode className="w-4 h-4" /> {ticket.paymentMethod === "cash" ? "Paid by cash" : "Paid online"} · ₹{ticket.totalAmount}

@@ -40,8 +40,9 @@ async function sendCashTicketEmail(rows: Record<string, unknown>[], bookingId: s
   const safeDate = escapeHtml(first.show_date);
   const safeTime = escapeHtml(first.show_time);
   const safeSeats = escapeHtml(seats.join(", "));
+  const memberLabel = `${seats.length} ${seats.length === 1 ? "member" : "members"}`;
   const safeBookingId = escapeHtml(bookingId);
-  const html = `<!doctype html><html><body style="margin:0;background:#090909;color:#f4f4f5;font-family:Arial,sans-serif;padding:32px 16px"><main style="max-width:560px;margin:auto;border:1px solid #27272a;border-radius:16px;background:#111;padding:28px"><p style="color:#ef233c;font-weight:bold;letter-spacing:3px">CINEPASS</p><h1 style="font-size:24px">Your cash booking is confirmed</h1><p>Hi ${safeName}, your cash payment was recorded and your M-Ticket is ready.</p><div style="background:#090909;border:1px solid #27272a;border-radius:12px;padding:18px;line-height:1.8"><strong>${safeTitle}</strong><br>${safeTheater}<br>${safeDate} · ${safeTime}<br>Seats: <strong>${safeSeats}</strong><br>Paid by cash: <strong>₹${total.toFixed(2)}</strong><br><span style="color:#a1a1aa;font-size:12px">Booking ID: ${safeBookingId}</span></div><p style="margin:24px 0"><a href="${ticketUrl}" style="display:inline-block;background:#ef233c;color:#fff;text-decoration:none;padding:13px 18px;border-radius:8px;font-weight:bold">Open My M-Tickets</a></p><p style="color:#a1a1aa;font-size:13px">Sign in with Google using this email address to view your ticket and QR code in My M-Tickets. Show each seat QR at entry.</p></main></body></html>`;
+  const html = `<!doctype html><html><body style="margin:0;background:#090909;color:#f4f4f5;font-family:Arial,sans-serif;padding:32px 16px"><main style="max-width:560px;margin:auto;border:1px solid #27272a;border-radius:16px;background:#111;padding:28px"><p style="color:#ef233c;font-weight:bold;letter-spacing:3px">CINEPASS</p><h1 style="font-size:24px">Your cash booking is confirmed</h1><p>Hi ${safeName}, your cash payment was recorded and your M-Ticket is ready.</p><div style="background:#090909;border:1px solid #27272a;border-radius:12px;padding:18px;line-height:1.8"><strong>${safeTitle}</strong><br>${safeTheater}<br>${safeDate} · ${safeTime}<br>Seats (${memberLabel}): <strong>${safeSeats}</strong><br>Paid by cash: <strong>₹${total.toFixed(2)}</strong><br><span style="color:#a1a1aa;font-size:12px">Booking ID: ${safeBookingId}</span></div><p style="margin:24px 0"><a href="${ticketUrl}" style="display:inline-block;background:#ef233c;color:#fff;text-decoration:none;padding:13px 18px;border-radius:8px;font-weight:bold">Open My M-Tickets</a></p><p style="color:#a1a1aa;font-size:13px">Sign in with Google using this email address to view your single M-Ticket QR code covering all ${memberLabel}; show it once at entry.</p></main></body></html>`;
 
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
@@ -55,7 +56,7 @@ async function sendCashTicketEmail(rows: Record<string, unknown>[], bookingId: s
       to: [recipient],
       subject: `CinePass cash ticket confirmed: ${first.movie_title}`,
       html,
-      text: `Your CinePass cash booking is confirmed. ${first.movie_title} at ${first.theater_name}, ${first.show_date} ${first.show_time}. Seats: ${seats.join(", ")}. Paid by cash: ₹${total.toFixed(2)}. Sign in to https://cinepass.shop/bookings with this Google email to view the M-Ticket QR code. Booking ID: ${bookingId}`,
+      text: `Your CinePass cash booking is confirmed. ${first.movie_title} at ${first.theater_name}, ${first.show_date} ${first.show_time}. Seats (${memberLabel}): ${seats.join(", ")}. Paid by cash: ₹${total.toFixed(2)}. Sign in to https://cinepass.shop/bookings with this Google email to view your single M-Ticket QR code and show it once at entry. Booking ID: ${bookingId}`,
     }),
   });
   if (!response.ok) {

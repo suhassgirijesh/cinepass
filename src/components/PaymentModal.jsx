@@ -97,7 +97,7 @@ export default function PaymentModal({
             <ul className="mt-2 list-disc space-y-1.5 pl-4 leading-5">
               <li>Tickets are non-refundable for customer cancellations, change of plans, incorrect selections, late arrival, or no-shows, except where a refund is required by law or announced by the event organiser.</li>
               <li>Please verify the movie, theatre, show date, time, and seats before paying. Changes after payment are subject to the organiser’s policy and availability.</li>
-              <li>Each M-Ticket QR code is valid for one entry only. A used, copied, altered, or invalid QR code will not admit another person.</li>
+              <li>Your M-Ticket QR code is valid for one entry only (covering all seats in this booking). A used, copied, altered, or invalid QR code will not admit anyone again.</li>
               <li>Your booking is confirmed only after payment is verified. If money is deducted but no ticket appears, keep the Razorpay payment reference and contact CinePass support before paying again.</li>
               <li>The theatre’s entry, age, and safety rules apply to all attendees.</li>
             </ul>

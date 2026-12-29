@@ -27,7 +27,8 @@ import TicketScanner from "../components/TicketScanner";
 import AdminVipSection from "../components/AdminVipSection";
 import AdminSeatMapPicker from "../components/AdminSeatMapPicker";
 import { compareSeats, formatShowSlot, getSeatInputDiagnostics, groupVipBlocks, makeBlockKey, makeShowSlotKey, parseSeatList, sortSeats } from "../utils/seatBlocks";
-import { formatInrFromPaise, summarizeRevenueByShow, toPaise } from "../utils/revenue";
+import { formatInrFromPaise, summarizeRevenueByShow } from "../utils/revenue";
+import { groupBookingsByOrder } from "../utils/bookings";
 
 async function getFunctionErrorMessage(error, fallback) {
   const response = error?.context;
@@ -287,7 +288,18 @@ export default function AdminDashboard({ user }) {
     setScanResult(null);
     const { data, error } = await supabase.functions.invoke("scan-ticket", { body: { ticketToken } });
     if (error) setScanResult({ status: "error", message: error.message });
-    else setScanResult(data);
+    else {
+      setScanResult(data);
+      if (data?.status === "valid" && data.booking_id) {
+        setAllBookings((prev) =>
+          prev.map((row) =>
+            row.booking_id === data.booking_id && !row.scanned_at
+              ? { ...row, scanned_at: data.scanned_at || new Date().toISOString() }
+              : row
+          )
+        );
+      }
+    }
     setScanInput("");
     setScanning(false);
     scanInFlight.current = false;
@@ -588,7 +600,18 @@ export default function AdminDashboard({ user }) {
     await refreshSeatBlocks();
   };
 
-  const handleDeleteBooking = async (rowId, seatLabel) => {
+  const handleDeleteBooking = async (bookingId, seatLabels, customerName) => {
+    const labelText = Array.isArray(seatLabels) ? seatLabels.join(", ") : seatLabels;
+    if (!window.confirm(`Cancel entire booking (${labelText}) for ${customerName || "guest"}?`)) return;
+    const { error } = await supabase.from("bookings").delete().eq("booking_id", bookingId);
+    if (error) {
+      alert("Error cancelling booking: " + error.message);
+    } else {
+      setAllBookings((prev) => prev.filter((b) => b.booking_id !== bookingId));
+    }
+  };
+
+  const handleDeleteSingleSeat = async (rowId, seatLabel) => {
     if (!window.confirm(`Cancel and release seat ${seatLabel}?`)) return;
     const { error } = await supabase.from("bookings").delete().eq("id", rowId);
     if (error) {
@@ -678,26 +701,29 @@ export default function AdminDashboard({ user }) {
     const headers = [
       "Booking ID",
       "Attendee Name",
+      "Members",
       "Email",
       "Theater",
       "Date",
       "Showtime",
-      "Seat",
+      "Seats",
       "Payment Method",
       "Payment ID",
       "Amount (INR)",
     ];
-    const rows = allBookings.map((b) => [
-      b.booking_id,
-      `"${b.customer_name || ""}"`,
-      b.customer_email || "",
-      `"${b.theater_name || ""}"`,
-      b.show_date,
-      b.show_time,
-      b.seat,
-      b.payment_method === "cash" ? "cash" : "razorpay",
-      b.payment_id || "",
-      b.price,
+    const groupedOrders = groupBookingsByOrder(allBookings);
+    const rows = groupedOrders.map((order) => [
+      order.bookingId,
+      `"${order.customerName || ""}"`,
+      order.memberCount,
+      order.customerEmail || "",
+      `"${order.theaterName || ""}"`,
+      order.showDate,
+      order.showTime,
+      `"${order.seatLabels.join(", ")}"`,
+      order.paymentMethod === "cash" ? "cash" : "razorpay",
+      order.paymentId || "",
+      (order.totalPaise / 100).toFixed(2),
     ]);
     const csvContent =
       "data:text/csv;charset=utf-8," +
@@ -869,6 +895,8 @@ export default function AdminDashboard({ user }) {
 
   const cashParsedSeats = useMemo(() => parseSeatList(cashSeats), [cashSeats]);
 
+  const bookingOrders = useMemo(() => groupBookingsByOrder(allBookings), [allBookings]);
+
   const handleMapBlockAction = async (targetType) => {
     const targetShow = seatMapShowOptions.find((opt) => opt.key === effectiveMapShowKey);
     if (!targetShow) {
@@ -1014,26 +1042,34 @@ export default function AdminDashboard({ user }) {
   const totalRevenuePaise = revenueSummary.totals.totalPaise;
   const uniqueOrders = revenueSummary.totals.ordersCount;
 
-  const filteredBookings = allBookings.filter(
-    (b) => {
-      if (bookingShowFilter !== "all" && makeShowSlotKey(b) !== bookingShowFilter) return false;
-      const term = searchTerm.toLowerCase();
-      if (!term) return true;
-      return (
-        b.customer_name?.toLowerCase().includes(term) ||
-        b.booking_id?.toLowerCase().includes(term) ||
-        b.customer_email?.toLowerCase().includes(term) ||
-        b.customer_phone?.toLowerCase().includes(term) ||
-        b.theater_name?.toLowerCase().includes(term) ||
-        b.seat?.toLowerCase().includes(term)
-      );
+  const filteredBookingOrders = bookingOrders.filter((order) => {
+    if (
+      bookingShowFilter !== "all" &&
+      makeShowSlotKey({
+        movie_title: order.movieTitle,
+        theater_name: order.theaterName,
+        show_date: order.showDate,
+        show_time: order.showTime,
+      }) !== bookingShowFilter
+    ) {
+      return false;
     }
-  );
-  const filteredRevenuePaise = filteredBookings.reduce((sum, b) => sum + toPaise(b.price), 0);
+    const term = searchTerm.toLowerCase();
+    if (!term) return true;
+    return (
+      order.customerName?.toLowerCase().includes(term) ||
+      order.bookingId?.toLowerCase().includes(term) ||
+      order.customerEmail?.toLowerCase().includes(term) ||
+      order.theaterName?.toLowerCase().includes(term) ||
+      order.seatLabels.some((seat) => seat.toLowerCase().includes(term))
+    );
+  });
+  const filteredSeatCount = filteredBookingOrders.reduce((sum, order) => sum + order.memberCount, 0);
+  const filteredRevenuePaise = filteredBookingOrders.reduce((sum, order) => sum + order.totalPaise, 0);
   const bookingsPerPage = 10;
-  const bookingPageCount = Math.max(1, Math.ceil(filteredBookings.length / bookingsPerPage));
+  const bookingPageCount = Math.max(1, Math.ceil(filteredBookingOrders.length / bookingsPerPage));
   const visibleBookingPage = Math.min(bookingPage, bookingPageCount);
-  const paginatedBookings = filteredBookings.slice((visibleBookingPage - 1) * bookingsPerPage, visibleBookingPage * bookingsPerPage);
+  const paginatedBookings = filteredBookingOrders.slice((visibleBookingPage - 1) * bookingsPerPage, visibleBookingPage * bookingsPerPage);
   const selectedListKeySet = new Set(selectedListBlockKeys);
   const visibleSelectedBlockRows = filteredSeatBlocks.filter((block) => selectedListKeySet.has(makeBlockKey(block)));
   const allVisibleBlocksSelected =
@@ -1719,9 +1755,44 @@ export default function AdminDashboard({ user }) {
           </div>
           <div aria-live="polite" className="flex min-h-40 items-center justify-center border border-zinc-800 bg-black p-5 text-center">
             {!scanResult ? <p className="text-xs text-zinc-500">Scan a ticket QR to check entry status.</p> : scanResult.status === "valid" ? (
-              <div className="text-emerald-300"><CheckCircle2 className="mx-auto mb-2 h-8 w-8" /><p className="text-sm font-extrabold">Valid · checked in</p><p className="mt-2 text-xs">{scanResult.movie_title} · Seat {scanResult.seat}</p><p className="text-xs text-zinc-400">{scanResult.theater_name} · {scanResult.show_date} · {scanResult.show_time}</p></div>
+              <div className="space-y-2 text-emerald-300">
+                <CheckCircle2 className="mx-auto h-8 w-8" />
+                <p className="text-sm font-extrabold">Valid · checked in</p>
+                <div className="inline-flex items-center rounded-full border border-emerald-400/40 bg-emerald-500/20 px-3 py-1 text-sm font-black text-emerald-200">
+                  {scanResult.member_count || 1} {(scanResult.member_count || 1) === 1 ? "Member" : "Members"}
+                </div>
+                {scanResult.customer_name && (
+                  <p className="text-xs font-bold text-white">Attendee: {scanResult.customer_name}</p>
+                )}
+                <p className="text-xs font-semibold text-emerald-200">
+                  Seats: {Array.isArray(scanResult.seats) ? scanResult.seats.join(", ") : scanResult.seat}
+                </p>
+                <p className="text-xs text-zinc-300">{scanResult.movie_title}</p>
+                <p className="text-xs text-zinc-400">{scanResult.theater_name} · {scanResult.show_date} · {scanResult.show_time}</p>
+                {scanResult.booking_id && (
+                  <p className="break-all font-mono text-[10px] text-zinc-400">Booking ID: {scanResult.booking_id}</p>
+                )}
+              </div>
             ) : (
-              <div className="text-rose-300"><XCircle className="mx-auto mb-2 h-8 w-8" /><p className="text-sm font-extrabold">{scanResult.status === "already_scanned" ? "Already scanned" : scanResult.status === "not_confirmed" ? "Payment not confirmed" : scanResult.status === "invalid" ? "Invalid ticket" : "Scan failed"}</p>{scanResult.message && <p className="mt-1 text-xs text-zinc-400">{scanResult.message}</p>}</div>
+              <div className="space-y-1.5 text-rose-300">
+                <XCircle className="mx-auto mb-1 h-8 w-8" />
+                <p className="text-sm font-extrabold">{scanResult.status === "already_scanned" ? "Already scanned" : scanResult.status === "not_confirmed" ? "Payment not confirmed" : scanResult.status === "invalid" ? "Invalid ticket" : "Scan failed"}</p>
+                {scanResult.status === "already_scanned" && scanResult.member_count && (
+                  <div className="space-y-1 text-xs text-zinc-300">
+                    <p className="font-bold text-rose-200">
+                      {scanResult.member_count} {scanResult.member_count === 1 ? "Member" : "Members"} · {scanResult.customer_name || "Guest"}
+                    </p>
+                    <p>Seats: {Array.isArray(scanResult.seats) ? scanResult.seats.join(", ") : scanResult.seat}</p>
+                    {scanResult.booking_id && (
+                      <p className="break-all font-mono text-[10px] text-zinc-400">Booking ID: {scanResult.booking_id}</p>
+                    )}
+                    {scanResult.scanned_at && (
+                      <p className="text-[11px] text-zinc-400">Checked in at {formatScheduleTime(scanResult.scanned_at, true)}</p>
+                    )}
+                  </div>
+                )}
+                {scanResult.message && <p className="mt-1 text-xs text-zinc-400">{scanResult.message}</p>}
+              </div>
             )}
           </div>
         </section>
@@ -1993,9 +2064,9 @@ export default function AdminDashboard({ user }) {
           <div className="p-4 border-b border-zinc-800 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h2 className="font-bold text-sm">All Booked Seats & Attendees</h2>
+                <h2 className="font-bold text-sm">All Bookings &amp; Attendees</h2>
                 <p className="mt-0.5 text-xs text-zinc-400">
-                  Showing {filteredBookings.length} {filteredBookings.length === 1 ? "seat" : "seats"} ·{" "}
+                  Showing {filteredBookingOrders.length} {filteredBookingOrders.length === 1 ? "booking" : "bookings"} ({filteredSeatCount} {filteredSeatCount === 1 ? "member" : "members"}) ·{" "}
                   <strong className="text-[#ff5368]">{formatInrFromPaise(filteredRevenuePaise)}</strong>
                   {bookingShowFilter !== "all" || searchTerm ? ` (Total all shows: ${formatInrFromPaise(totalRevenuePaise)})` : " total"}
                 </p>
@@ -2067,8 +2138,8 @@ export default function AdminDashboard({ user }) {
                   <th className="px-4 py-3">Booking ID</th>
                   <th className="px-4 py-3">Attendee</th>
                   <th className="px-4 py-3">Email</th>
-                  <th className="px-4 py-3">Theater & Show</th>
-                  <th className="px-4 py-3">Seat</th>
+                  <th className="px-4 py-3">Theater &amp; Show</th>
+                  <th className="px-4 py-3">Seats</th>
                   <th className="px-4 py-3">Payment</th>
                   <th className="px-4 py-3 text-right">Amount</th>
                   <th className="px-4 py-3 text-center">Action</th>
@@ -2081,36 +2152,68 @@ export default function AdminDashboard({ user }) {
                       Loading live bookings...
                     </td>
                   </tr>
-                ) : filteredBookings.length === 0 ? (
+                ) : filteredBookingOrders.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="px-4 py-6 text-center text-zinc-500">
                       No matching bookings found.
                     </td>
                   </tr>
                 ) : (
-                  paginatedBookings.map((b) => (
-                    <tr key={b.id} className="hover:bg-zinc-800/40">
+                  paginatedBookings.map((order) => (
+                    <tr key={order.bookingId} className="hover:bg-zinc-800/40">
                       <td className="px-4 py-3 font-mono font-bold text-rose-400">
-                        {b.booking_id}
+                        <div>{order.bookingId}</div>
+                        {order.allScanned && (
+                          <span className="mt-1 inline-block rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-sans text-[10px] font-semibold text-emerald-300">
+                            Checked in
+                          </span>
+                        )}
                       </td>
-                      <td className="px-4 py-3 font-semibold">{b.customer_name}</td>
-                      <td className="px-4 py-3 text-zinc-300">{b.customer_email || "—"}</td>
+                      <td className="px-4 py-3">
+                        <p className="font-semibold text-white">{order.customerName}</p>
+                        <span className="mt-1 inline-block rounded-full border border-zinc-700 bg-zinc-950 px-2 py-0.5 text-[10px] font-semibold text-zinc-300">
+                          {order.memberCount} {order.memberCount === 1 ? "member" : "members"}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-zinc-300">{order.customerEmail || "—"}</td>
                       <td className="px-4 py-3 text-zinc-400">
-                        {b.theater_name} • {b.show_date} ({b.show_time})
+                        {order.theaterName} • {order.showDate} ({order.showTime})
                       </td>
-                      <td className="px-4 py-3 font-bold text-white">{b.seat}</td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap gap-1">
+                          {order.seats.map((seatItem) => (
+                            <span
+                              key={seatItem.id}
+                              className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[11px] font-bold text-white"
+                            >
+                              {seatItem.seat}
+                              {order.memberCount > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteSingleSeat(seatItem.id, seatItem.seat)}
+                                  title={`Cancel seat ${seatItem.seat}`}
+                                  aria-label={`Cancel seat ${seatItem.seat}`}
+                                  className="text-zinc-500 hover:text-rose-400 cursor-pointer"
+                                >
+                                  ×
+                                </button>
+                              )}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
                       <td className="px-4 py-3 font-mono text-zinc-400">
-                        {b.payment_method === "cash" ? <span className="font-sans font-semibold text-emerald-400">Paid by cash</span> : b.payment_id || "Razorpay"}
+                        {order.paymentMethod === "cash" ? <span className="font-sans font-semibold text-emerald-400">Paid by cash</span> : order.paymentId || "Razorpay"}
                       </td>
                       <td className="px-4 py-3 text-right font-bold text-[#ff5368]">
-                        ₹{b.price}
+                        {formatInrFromPaise(order.totalPaise)}
                       </td>
                       <td className="px-4 py-3 text-center">
-                        {b.payment_method === "cash" && <button type="button" onClick={() => resendCashTicket(b.booking_id)} disabled={resendingCashBooking === b.booking_id} title="Resend ticket email" className="mr-2 text-zinc-500 hover:text-emerald-400 p-1 rounded transition disabled:opacity-50"><Mail className="w-4 h-4 inline" /></button>}
+                        {order.paymentMethod === "cash" && <button type="button" onClick={() => resendCashTicket(order.bookingId)} disabled={resendingCashBooking === order.bookingId} title="Resend ticket email" className="mr-2 text-zinc-500 hover:text-emerald-400 p-1 rounded transition disabled:opacity-50"><Mail className="w-4 h-4 inline" /></button>}
                         <button
                           type="button"
-                          onClick={() => handleDeleteBooking(b.id, b.seat)}
-                          title="Cancel & Release Seat"
+                          onClick={() => handleDeleteBooking(order.bookingId, order.seatLabels, order.customerName)}
+                          title="Cancel & Release Booking"
                           className="text-zinc-500 hover:text-rose-500 p-1 rounded transition cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4 inline" />
@@ -2123,27 +2226,36 @@ export default function AdminDashboard({ user }) {
             </table>
           </div>
           <div className="divide-y divide-zinc-800 md:hidden">
-            {loadingData ? <p className="px-4 py-8 text-center text-sm text-zinc-400">Loading live bookings…</p> : paginatedBookings.length === 0 ? <p className="px-4 py-8 text-center text-sm text-zinc-500">No matching bookings found.</p> : paginatedBookings.map((b) => (
-              <article key={`mobile-${b.id}`} className="space-y-3 p-4">
+            {loadingData ? <p className="px-4 py-8 text-center text-sm text-zinc-400">Loading live bookings…</p> : paginatedBookings.length === 0 ? <p className="px-4 py-8 text-center text-sm text-zinc-500">No matching bookings found.</p> : paginatedBookings.map((order) => (
+              <article key={`mobile-${order.bookingId}`} className="space-y-3 p-4">
                 <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0"><p className="font-mono text-xs font-bold text-rose-400">{b.booking_id}</p><p className="mt-1 truncate text-sm font-semibold text-white">{b.customer_name}</p><p className="truncate text-xs text-zinc-400">{b.customer_email || "No email"}</p></div>
-                  <strong className="shrink-0 text-sm text-[#ff5368]">₹{b.price}</strong>
+                  <div className="min-w-0">
+                    <p className="font-mono text-xs font-bold text-rose-400 break-all">{order.bookingId}</p>
+                    <p className="mt-1 truncate text-sm font-semibold text-white">
+                      {order.customerName}{" "}
+                      <span className="ml-1 inline-block rounded-full border border-zinc-700 bg-zinc-950 px-2 py-0.5 text-[10px] font-semibold text-zinc-300">
+                        {order.memberCount} {order.memberCount === 1 ? "member" : "members"}
+                      </span>
+                    </p>
+                    <p className="truncate text-xs text-zinc-400">{order.customerEmail || "No email"}</p>
+                  </div>
+                  <strong className="shrink-0 text-sm text-[#ff5368]">{formatInrFromPaise(order.totalPaise)}</strong>
                 </div>
                 <div className="grid grid-cols-2 gap-x-3 gap-y-2 rounded-xl bg-black/50 p-3 text-xs">
-                  <span className="text-zinc-500">Seat</span><span className="text-right font-bold">{b.seat}</span>
-                  <span className="text-zinc-500">Show</span><span className="text-right text-zinc-300">{b.show_date} · {b.show_time}</span>
-                  <span className="text-zinc-500">Theatre</span><span className="truncate text-right text-zinc-300">{b.theater_name}</span>
-                  <span className="text-zinc-500">Payment</span><span className="text-right">{b.payment_method === "cash" ? <span className="font-semibold text-emerald-400">Paid by cash</span> : <span className="text-zinc-300">Razorpay</span>}</span>
+                  <span className="text-zinc-500">Seats ({order.memberCount})</span><span className="text-right font-bold">{order.seatLabels.join(", ")}</span>
+                  <span className="text-zinc-500">Show</span><span className="text-right text-zinc-300">{order.showDate} · {order.showTime}</span>
+                  <span className="text-zinc-500">Theatre</span><span className="truncate text-right text-zinc-300">{order.theaterName}</span>
+                  <span className="text-zinc-500">Payment</span><span className="text-right">{order.paymentMethod === "cash" ? <span className="font-semibold text-emerald-400">Paid by cash</span> : <span className="text-zinc-300">Razorpay</span>}</span>
                 </div>
                 <div className="flex justify-end gap-2">
-                  {b.payment_method === "cash" && <button type="button" onClick={() => resendCashTicket(b.booking_id)} disabled={resendingCashBooking === b.booking_id} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-zinc-700 px-3 text-xs font-semibold text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"><Mail className="h-4 w-4" />Resend ticket</button>}
-                  <button type="button" onClick={() => handleDeleteBooking(b.id, b.seat)} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-rose-900/70 px-3 text-xs font-semibold text-rose-300 hover:bg-rose-950/40"><Trash2 className="h-4 w-4" />Cancel</button>
+                  {order.paymentMethod === "cash" && <button type="button" onClick={() => resendCashTicket(order.bookingId)} disabled={resendingCashBooking === order.bookingId} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-zinc-700 px-3 text-xs font-semibold text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"><Mail className="h-4 w-4" />Resend ticket</button>}
+                  <button type="button" onClick={() => handleDeleteBooking(order.bookingId, order.seatLabels, order.customerName)} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-rose-900/70 px-3 text-xs font-semibold text-rose-300 hover:bg-rose-950/40"><Trash2 className="h-4 w-4" />Cancel</button>
                 </div>
               </article>
             ))}
           </div>
           <div className="flex flex-col gap-3 border-t border-zinc-800 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-xs text-zinc-500">{filteredBookings.length ? `Showing ${(visibleBookingPage - 1) * bookingsPerPage + 1}–${Math.min(visibleBookingPage * bookingsPerPage, filteredBookings.length)} of ${filteredBookings.length}` : "No bookings to display"}</p>
+            <p className="text-xs text-zinc-500">{filteredBookingOrders.length ? `Showing ${(visibleBookingPage - 1) * bookingsPerPage + 1}–${Math.min(visibleBookingPage * bookingsPerPage, filteredBookingOrders.length)} of ${filteredBookingOrders.length} bookings` : "No bookings to display"}</p>
             <div className="flex items-center justify-between gap-2 sm:justify-end">
               <button type="button" onClick={() => setBookingPage((page) => Math.max(1, page - 1))} disabled={visibleBookingPage <= 1} className="inline-flex min-h-10 items-center gap-1 rounded-lg border border-zinc-700 px-3 text-xs font-semibold text-zinc-300 hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40"><ChevronLeft className="h-4 w-4" />Previous</button>
               <span className="px-2 text-xs tabular-nums text-zinc-400">Page {visibleBookingPage} of {bookingPageCount}</span>
