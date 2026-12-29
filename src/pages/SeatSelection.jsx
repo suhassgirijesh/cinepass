@@ -4,21 +4,7 @@ import { ArrowLeft } from "lucide-react";
 import { supabase } from "../supabaseClient";
 import PaymentModal from "../components/PaymentModal";
 import { formatShowDateLong, formatScheduleTime, showBookingStatus } from "../utils/showSchedule";
-
-// Exact 86-seater layout for SRV Theatre, Malleshwaram (8 rows: A-H)
-// Front 3 rows (A-C): 12 seats each = 36 seats
-// Rear 5 rows (D-H): 5 left + 5 right around central booth = 50 seats
-// Total = 86 seats
-const SRV_SEAT_LAYOUT = [
-  { row: "H", left: [1, 2, 3, 4, 5], right: [6, 7, 8, 9, 10] },
-  { row: "G", left: [1, 2, 3, 4, 5], right: [6, 7, 8, 9, 10] },
-  { row: "F", left: [1, 2, 3, 4, 5], right: [6, 7, 8, 9, 10] },
-  { row: "E", left: [1, 2, 3, 4, 5], right: [6, 7, 8, 9, 10] },
-  { row: "D", left: [1, 2, 3, 4, 5], right: [6, 7, 8, 9, 10] },
-  { row: "C", full: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] },
-  { row: "B", full: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] },
-  { row: "A", full: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] },
-];
+import { SRV_SEAT_LAYOUT } from "../utils/seatBlocks";
 
 export default function SeatSelection({ user }) {
   const { state } = useLocation();

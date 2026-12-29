@@ -1,5 +1,24 @@
 import { formatShowDateLong, formatShowTime } from "./showSchedule.js";
 
+// Exact 86-seater layout for SRV Theatre, Malleshwaram (8 rows: A-H)
+// Front 3 rows (A-C): 12 seats each = 36 seats
+// Rear 5 rows (D-H): 5 left + 5 right around central booth = 50 seats
+export const SRV_SEAT_LAYOUT = [
+  { row: "H", left: [1, 2, 3, 4, 5], right: [6, 7, 8, 9, 10] },
+  { row: "G", left: [1, 2, 3, 4, 5], right: [6, 7, 8, 9, 10] },
+  { row: "F", left: [1, 2, 3, 4, 5], right: [6, 7, 8, 9, 10] },
+  { row: "E", left: [1, 2, 3, 4, 5], right: [6, 7, 8, 9, 10] },
+  { row: "D", left: [1, 2, 3, 4, 5], right: [6, 7, 8, 9, 10] },
+  { row: "C", full: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] },
+  { row: "B", full: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] },
+  { row: "A", full: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] },
+];
+
+export function getRowSeats(rowConfig) {
+  const cols = rowConfig.full || [...rowConfig.left, ...rowConfig.right];
+  return cols.map((col) => `${rowConfig.row}${col}`);
+}
+
 export function isValidAuditoriumSeat(seat) {
   const match = /^([A-H])([1-9]|1[0-2])$/.exec(String(seat || "").trim().toUpperCase());
   if (!match) return false;
@@ -15,16 +34,42 @@ export function parseSeatList(rawInput) {
     .map((token) => token.trim().toUpperCase())
     .filter(Boolean);
 
-  const unique = [...new Set(tokens)];
-  const seats = [];
+  const expanded = [];
   const invalidSeats = [];
 
-  for (const token of unique) {
-    if (isValidAuditoriumSeat(token)) seats.push(token);
+  for (const token of tokens) {
+    const rangeMatch = /^([A-H])([1-9]|1[0-2])-([A-H]?)([1-9]|1[0-2])$/.exec(token);
+    if (rangeMatch) {
+      const startRow = rangeMatch[1];
+      const startCol = Number(rangeMatch[2]);
+      const endRow = rangeMatch[3] || startRow;
+      const endCol = Number(rangeMatch[4]);
+      if (startRow !== endRow) {
+        invalidSeats.push(token);
+        continue;
+      }
+      const from = Math.min(startCol, endCol);
+      const to = Math.max(startCol, endCol);
+      let rangeInvalid = false;
+      const rowExpanded = [];
+      for (let col = from; col <= to; col += 1) {
+        const seat = `${startRow}${col}`;
+        if (!isValidAuditoriumSeat(seat)) {
+          rangeInvalid = true;
+          break;
+        }
+        rowExpanded.push(seat);
+      }
+      if (rangeInvalid) invalidSeats.push(token);
+      else expanded.push(...rowExpanded);
+      continue;
+    }
+
+    if (isValidAuditoriumSeat(token)) expanded.push(token);
     else invalidSeats.push(token);
   }
 
-  return { seats: sortSeats(seats), invalidSeats };
+  return { seats: sortSeats([...new Set(expanded)]), invalidSeats: [...new Set(invalidSeats)] };
 }
 
 export function compareSeats(a, b) {
