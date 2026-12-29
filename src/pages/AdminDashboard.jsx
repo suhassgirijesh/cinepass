@@ -26,6 +26,7 @@ import { dateTimeInputToIso, dateTimeInputValue, formatShowDateLong, formatSched
 import TicketScanner from "../components/TicketScanner";
 import AdminVipSection from "../components/AdminVipSection";
 import { compareSeats, getSeatInputDiagnostics, groupVipBlocks, makeBlockKey, makeShowSlotKey, parseSeatList } from "../utils/seatBlocks";
+import { formatInrFromPaise, summarizeRevenueByShow, toPaise } from "../utils/revenue";
 
 async function getFunctionErrorMessage(error, fallback) {
   const response = error?.context;
@@ -43,6 +44,7 @@ async function getFunctionErrorMessage(error, fallback) {
 export default function AdminDashboard({ user }) {
   const [allBookings, setAllBookings] = useState([]);
   const [searchTerm, setSearchTerm] = useState("");
+  const [bookingShowFilter, setBookingShowFilter] = useState("all");
   const [bookingPage, setBookingPage] = useState(1);
   const [activeSection, setActiveSection] = useState("overview");
   const [scannerOpen, setScannerOpen] = useState(false);
@@ -602,12 +604,19 @@ export default function AdminDashboard({ user }) {
   const vipGroups = useMemo(() => groupVipBlocks(seatBlocks), [seatBlocks]);
   const vipCheckedInCount = useMemo(() => vipBlocks.filter((block) => Boolean(block.checked_in_at)).length, [vipBlocks]);
 
+  const revenueSummary = useMemo(
+    () => summarizeRevenueByShow(allBookings, showSchedules),
+    [allBookings, showSchedules]
+  );
+
   const showCapacityOverview = useMemo(() => {
     const activeShowsList = showSchedules.filter((show) => show.is_active);
     const targetShows = activeShowsList.length ? activeShowsList : showSchedules;
+    const revenueBySlot = new Map(revenueSummary.shows.map((item) => [item.key, item]));
     return targetShows.map((show) => {
       const slotKey = makeShowSlotKey(show);
-      const soldCount = allBookings.filter((booking) => makeShowSlotKey(booking) === slotKey).length;
+      const rev = revenueBySlot.get(slotKey);
+      const soldCount = rev?.soldCount || 0;
       const blocksForShow = seatBlocks.filter((block) => makeShowSlotKey(block) === slotKey);
       const vipCount = blocksForShow.filter((block) => block.block_type === "vip").length;
       const generalCount = blocksForShow.length - vipCount;
@@ -620,13 +629,16 @@ export default function AdminDashboard({ user }) {
         showDate: show.show_date,
         showTime: show.show_time,
         soldCount,
+        totalPaise: rev?.totalPaise || 0,
+        onlinePaise: rev?.onlinePaise || 0,
+        cashPaise: rev?.cashPaise || 0,
         totalBlocked,
         vipCount,
         generalCount,
         leftCount,
       };
     });
-  }, [showSchedules, allBookings, seatBlocks]);
+  }, [showSchedules, seatBlocks, revenueSummary]);
 
   const filteredSeatBlocks = useMemo(() => {
     const list = seatBlocks.filter((block) => {
@@ -662,19 +674,26 @@ export default function AdminDashboard({ user }) {
   }
 
   // Live Box-Office Stats
-  const totalSeatsSold = allBookings.length;
-  const totalRevenue = allBookings.reduce((sum, b) => sum + Number(b.price || 0), 0);
-  const uniqueOrders = new Set(allBookings.map((b) => b.booking_id)).size;
+  const totalSeatsSold = revenueSummary.totals.soldCount;
+  const totalRevenuePaise = revenueSummary.totals.totalPaise;
+  const uniqueOrders = revenueSummary.totals.ordersCount;
 
   const filteredBookings = allBookings.filter(
-    (b) =>
-      b.customer_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      b.booking_id?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      b.customer_email?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      b.customer_phone?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      b.theater_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      b.seat?.toLowerCase().includes(searchTerm.toLowerCase())
+    (b) => {
+      if (bookingShowFilter !== "all" && makeShowSlotKey(b) !== bookingShowFilter) return false;
+      const term = searchTerm.toLowerCase();
+      if (!term) return true;
+      return (
+        b.customer_name?.toLowerCase().includes(term) ||
+        b.booking_id?.toLowerCase().includes(term) ||
+        b.customer_email?.toLowerCase().includes(term) ||
+        b.customer_phone?.toLowerCase().includes(term) ||
+        b.theater_name?.toLowerCase().includes(term) ||
+        b.seat?.toLowerCase().includes(term)
+      );
+    }
   );
+  const filteredRevenuePaise = filteredBookings.reduce((sum, b) => sum + toPaise(b.price), 0);
   const bookingsPerPage = 10;
   const bookingPageCount = Math.max(1, Math.ceil(filteredBookings.length / bookingsPerPage));
   const visibleBookingPage = Math.min(bookingPage, bookingPageCount);
@@ -760,8 +779,11 @@ export default function AdminDashboard({ user }) {
               <span>Gross Ticket Revenue</span>
               <IndianRupee className="w-4 h-4 text-[#ff5368]" />
             </div>
-            <p className="text-3xl font-black text-[#ff5368] mt-2">₹{totalRevenue}</p>
-            <p className="mt-2 text-[11px] text-zinc-500">VIP seats are complimentary (₹0)</p>
+            <p className="text-3xl font-black text-[#ff5368] mt-2">{formatInrFromPaise(totalRevenuePaise)}</p>
+            <p className="mt-2 text-[11px] text-zinc-400">
+              Online {formatInrFromPaise(revenueSummary.totals.onlinePaise)} · Cash {formatInrFromPaise(revenueSummary.totals.cashPaise)}
+            </p>
+            <p className="mt-1 text-[11px] text-zinc-500">VIP seats are complimentary (₹0)</p>
           </div>
 
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5">
@@ -805,6 +827,137 @@ export default function AdminDashboard({ user }) {
           </div>
         </div>}
 
+        {activeSection === "overview" && (
+          <section className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/60">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 px-4 py-4 sm:px-6">
+              <div>
+                <h2 className="text-base font-bold">Amount received by show</h2>
+                <p className="mt-1 text-xs text-zinc-500">Confirmed Razorpay and cash ticket collections per show plus grand total.</p>
+              </div>
+              <span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-3 py-1 text-xs font-bold text-[#ff5368]">
+                Total: {formatInrFromPaise(totalRevenuePaise)}
+              </span>
+            </div>
+
+            {revenueSummary.shows.length === 0 ? (
+              <p className="px-4 py-6 text-xs text-zinc-500 sm:px-6">No shows or confirmed collections yet.</p>
+            ) : (
+              <>
+                <div className="hidden overflow-x-auto md:block">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-zinc-950 text-zinc-400 uppercase">
+                      <tr>
+                        <th className="px-5 py-3">Show</th>
+                        <th className="px-5 py-3 text-right">Seats Sold</th>
+                        <th className="px-5 py-3 text-right">Online (Razorpay)</th>
+                        <th className="px-5 py-3 text-right">Cash</th>
+                        <th className="px-5 py-3 text-right">Show Total</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-800">
+                      {revenueSummary.shows.map((show) => (
+                        <tr key={show.key} className="hover:bg-zinc-800/30">
+                          <td className="px-5 py-3.5">
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold text-white">{show.movieTitle}</span>
+                              {!show.isActive && (
+                                <span className="rounded-full border border-zinc-700 bg-zinc-950 px-2 py-0.5 text-[10px] text-zinc-400">
+                                  Inactive
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 text-zinc-400">
+                              {show.theaterName} · {formatShowDateLong(show.showDate)} · {formatShowTime(show.showTime)}
+                            </p>
+                          </td>
+                          <td className="px-5 py-3.5 text-right tabular-nums">
+                            <span className="font-semibold text-white">{show.soldCount}</span>
+                            <span className="block text-[10px] text-zinc-500">{show.ordersCount} {show.ordersCount === 1 ? "order" : "orders"}</span>
+                          </td>
+                          <td className="px-5 py-3.5 text-right tabular-nums">
+                            <span className="font-semibold text-zinc-200">{formatInrFromPaise(show.onlinePaise)}</span>
+                            <span className="block text-[10px] text-zinc-500">{show.onlineSeats} {show.onlineSeats === 1 ? "seat" : "seats"}</span>
+                          </td>
+                          <td className="px-5 py-3.5 text-right tabular-nums">
+                            <span className="font-semibold text-emerald-400">{formatInrFromPaise(show.cashPaise)}</span>
+                            <span className="block text-[10px] text-zinc-500">{show.cashSeats} {show.cashSeats === 1 ? "seat" : "seats"}</span>
+                          </td>
+                          <td className="px-5 py-3.5 text-right tabular-nums">
+                            <strong className="text-sm font-extrabold text-[#ff5368]">{formatInrFromPaise(show.totalPaise)}</strong>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="border-t border-zinc-700 bg-zinc-950">
+                      <tr>
+                        <td className="px-5 py-3.5 font-extrabold text-white">Total across all shows</td>
+                        <td className="px-5 py-3.5 text-right font-bold tabular-nums text-white">
+                          {revenueSummary.totals.soldCount}
+                          <span className="block text-[10px] font-normal text-zinc-500">{uniqueOrders} {uniqueOrders === 1 ? "order" : "orders"}</span>
+                        </td>
+                        <td className="px-5 py-3.5 text-right font-bold tabular-nums text-zinc-200">
+                          {formatInrFromPaise(revenueSummary.totals.onlinePaise)}
+                          <span className="block text-[10px] font-normal text-zinc-500">{revenueSummary.totals.onlineSeats} seats</span>
+                        </td>
+                        <td className="px-5 py-3.5 text-right font-bold tabular-nums text-emerald-400">
+                          {formatInrFromPaise(revenueSummary.totals.cashPaise)}
+                          <span className="block text-[10px] font-normal text-zinc-500">{revenueSummary.totals.cashSeats} seats</span>
+                        </td>
+                        <td className="px-5 py-3.5 text-right tabular-nums">
+                          <strong className="text-base font-black text-[#ff5368]">{formatInrFromPaise(totalRevenuePaise)}</strong>
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+
+                <div className="divide-y divide-zinc-800 md:hidden">
+                  {revenueSummary.shows.map((show) => (
+                    <article key={`rev-mobile-${show.key}`} className="space-y-2.5 p-4 text-xs">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="font-bold text-white">
+                            {show.movieTitle}
+                            {!show.isActive && <span className="ml-2 text-[10px] font-normal text-zinc-400">(Inactive)</span>}
+                          </p>
+                          <p className="mt-0.5 text-zinc-400">
+                            {formatShowDateLong(show.showDate)} · {formatShowTime(show.showTime)}
+                          </p>
+                          <p className="text-[11px] text-zinc-500">{show.theaterName}</p>
+                        </div>
+                        <strong className="shrink-0 text-base font-black text-[#ff5368]">{formatInrFromPaise(show.totalPaise)}</strong>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 rounded-xl bg-black/50 p-2.5">
+                        <div>
+                          <span className="block text-[10px] text-zinc-500">Sold</span>
+                          <strong className="text-white">{show.soldCount} seats</strong>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] text-zinc-500">Online</span>
+                          <strong className="text-zinc-200">{formatInrFromPaise(show.onlinePaise)}</strong>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] text-zinc-500">Cash</span>
+                          <strong className="text-emerald-400">{formatInrFromPaise(show.cashPaise)}</strong>
+                        </div>
+                      </div>
+                    </article>
+                  ))}
+                  <div className="flex items-center justify-between bg-zinc-950 p-4">
+                    <div>
+                      <p className="text-xs font-extrabold text-white">Total across all shows</p>
+                      <p className="text-[11px] text-zinc-400">
+                        {revenueSummary.totals.soldCount} seats · Online {formatInrFromPaise(revenueSummary.totals.onlinePaise)} · Cash {formatInrFromPaise(revenueSummary.totals.cashPaise)}
+                      </p>
+                    </div>
+                    <strong className="text-lg font-black text-[#ff5368]">{formatInrFromPaise(totalRevenuePaise)}</strong>
+                  </div>
+                </div>
+              </>
+            )}
+          </section>
+        )}
+
         {activeSection === "overview" && showCapacityOverview.length > 0 && (
           <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-6">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
@@ -835,7 +988,14 @@ export default function AdminDashboard({ user }) {
                       {item.leftCount} / 86 left
                     </span>
                   </div>
-                  <div className="mt-3 grid grid-cols-3 gap-2 text-xs">
+                  <div className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                    <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-2.5">
+                      <span className="block text-[10px] uppercase text-zinc-500">Received</span>
+                      <strong className="mt-0.5 block text-sm text-[#ff5368]">{formatInrFromPaise(item.totalPaise)}</strong>
+                      <span className="block text-[10px] text-zinc-400">
+                        {formatInrFromPaise(item.onlinePaise)} online · {formatInrFromPaise(item.cashPaise)} cash
+                      </span>
+                    </div>
                     <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-2.5">
                       <span className="block text-[10px] uppercase text-zinc-500">Sold</span>
                       <strong className="mt-0.5 block text-sm text-white">{item.soldCount}</strong>
@@ -1174,18 +1334,74 @@ export default function AdminDashboard({ user }) {
 
         {/* Live Attendee Table */}
         {activeSection === "bookings" && <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900">
-          <div className="p-4 border-b border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <h2 className="font-bold text-sm">All Booked Seats & Attendees</h2>
-            <div className="flex items-center bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 w-full sm:w-72">
-              <Search className="w-4 h-4 text-zinc-500 mr-2" />
-              <input
-                type="text"
-                placeholder="Search Booking ID, Name, Phone, Seat..."
-                value={searchTerm}
-                onChange={(e) => { setSearchTerm(e.target.value); setBookingPage(1); }}
-                className="bg-transparent text-xs text-white w-full outline-none"
-              />
+          <div className="p-4 border-b border-zinc-800 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="font-bold text-sm">All Booked Seats & Attendees</h2>
+                <p className="mt-0.5 text-xs text-zinc-400">
+                  Showing {filteredBookings.length} {filteredBookings.length === 1 ? "seat" : "seats"} ·{" "}
+                  <strong className="text-[#ff5368]">{formatInrFromPaise(filteredRevenuePaise)}</strong>
+                  {bookingShowFilter !== "all" || searchTerm ? ` (Total all shows: ${formatInrFromPaise(totalRevenuePaise)})` : " total"}
+                </p>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+                <select
+                  value={bookingShowFilter}
+                  onChange={(e) => { setBookingShowFilter(e.target.value); setBookingPage(1); }}
+                  aria-label="Filter bookings by show"
+                  className="bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-white outline-none focus:border-[#ff1736]"
+                >
+                  <option value="all">All shows ({formatInrFromPaise(totalRevenuePaise)})</option>
+                  {revenueSummary.shows.map((show) => (
+                    <option key={show.key} value={show.key}>
+                      {show.movieTitle} · {formatShowDateLong(show.showDate)} · {formatShowTime(show.showTime)} ({formatInrFromPaise(show.totalPaise)})
+                    </option>
+                  ))}
+                </select>
+                <div className="flex items-center bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 w-full sm:w-72">
+                  <Search className="w-4 h-4 text-zinc-500 mr-2" />
+                  <input
+                    type="text"
+                    placeholder="Search Booking ID, Name, Phone, Seat..."
+                    value={searchTerm}
+                    onChange={(e) => { setSearchTerm(e.target.value); setBookingPage(1); }}
+                    className="bg-transparent text-xs text-white w-full outline-none"
+                  />
+                </div>
+              </div>
             </div>
+
+            {revenueSummary.shows.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => { setBookingShowFilter("all"); setBookingPage(1); }}
+                  className={`rounded-full border px-3 py-1 font-semibold transition cursor-pointer ${
+                    bookingShowFilter === "all"
+                      ? "border-[#ff1736] bg-[#ff1736]/15 text-white"
+                      : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  All shows · {formatInrFromPaise(totalRevenuePaise)}
+                </button>
+                {revenueSummary.shows.map((show) => (
+                  <button
+                    key={`pill-${show.key}`}
+                    type="button"
+                    onClick={() => { setBookingShowFilter(show.key); setBookingPage(1); }}
+                    className={`rounded-full border px-3 py-1 transition cursor-pointer ${
+                      bookingShowFilter === show.key
+                        ? "border-[#ff1736] bg-[#ff1736]/15 font-semibold text-white"
+                        : "border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-600"
+                    }`}
+                  >
+                    {formatShowDateLong(show.showDate)} · {formatShowTime(show.showTime)}:{" "}
+                    <strong className="text-[#ff5368]">{formatInrFromPaise(show.totalPaise)}</strong>
+                    <span className="ml-1 text-zinc-500">({show.soldCount})</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="hidden overflow-x-auto md:block">
