@@ -11,6 +11,9 @@ export default function AdminSeatMapPicker({
   seatBlocks,
   selectedSeats,
   onChangeSelectedSeats,
+  allowBlockedSelection = true,
+  hideShowSelect = false,
+  maxSeats = null,
 }) {
   const [nowMs, setNowMs] = useState(0);
 
@@ -90,21 +93,28 @@ export default function AdminSeatMapPicker({
 
   const toggleSeat = (seatId) => {
     const info = seatStatusMap.get(seatId);
-    if (info?.kind === "sold" || info?.kind === "held") return;
     if (selectedSet.has(seatId)) {
       onChangeSelectedSeats(selectedSeats.filter((seat) => seat !== seatId));
-    } else {
-      onChangeSelectedSeats(sortSeats([...selectedSeats, seatId]));
+      return;
     }
+    if (info?.kind === "sold" || info?.kind === "held") return;
+    if (!allowBlockedSelection && (info?.kind === "vip" || info?.kind === "manual")) return;
+    if (maxSeats && selectedSeats.length >= maxSeats) {
+      alert(`You can select up to ${maxSeats} seats at a time.`);
+      return;
+    }
+    onChangeSelectedSeats(sortSeats([...selectedSeats, seatId]));
   };
 
   const toggleRow = (rowConfig) => {
     const rowSeats = getRowSeats(rowConfig);
     const availableInRow = rowSeats.filter((seat) => !seatStatusMap.has(seat));
-    const blockedInRow = rowSeats.filter((seat) => {
-      const kind = seatStatusMap.get(seat)?.kind;
-      return kind === "manual" || kind === "vip";
-    });
+    const blockedInRow = allowBlockedSelection
+      ? rowSeats.filter((seat) => {
+          const kind = seatStatusMap.get(seat)?.kind;
+          return kind === "manual" || kind === "vip";
+        })
+      : [];
 
     // Prefer available seats when a row has unselected available seats; otherwise toggle blocked seats in the row.
     const targetSeats = availableInRow.some((seat) => !selectedSet.has(seat))
@@ -120,7 +130,12 @@ export default function AdminSeatMapPicker({
       const removeSet = new Set(targetSeats);
       onChangeSelectedSeats(selectedSeats.filter((seat) => !removeSet.has(seat)));
     } else {
-      onChangeSelectedSeats(sortSeats([...new Set([...selectedSeats, ...targetSeats])]));
+      const nextSeats = sortSeats([...new Set([...selectedSeats, ...targetSeats])]);
+      if (maxSeats && nextSeats.length > maxSeats) {
+        alert(`You can select up to ${maxSeats} seats at a time.`);
+        return;
+      }
+      onChangeSelectedSeats(nextSeats);
     }
   };
 
@@ -139,32 +154,38 @@ export default function AdminSeatMapPicker({
     const seatId = `${rowLetter}${col}`;
     const info = seatStatusMap.get(seatId);
     const kind = info?.kind || "available";
-    const isLocked = kind === "sold" || kind === "held";
+    const isBlockedUnavailable = !allowBlockedSelection && (kind === "vip" || kind === "manual");
+    const isLocked = kind === "sold" || kind === "held" || isBlockedUnavailable;
     const isSelected = selectedSet.has(seatId);
 
     const vipExtra = info?.block?.block_reference || info?.block?.vip_notes;
+    const selectHint = allowBlockedSelection ? " (click to select)" : "";
     const title =
       kind === "sold"
         ? `Seat ${seatId} · Sold (${info.label})`
         : kind === "held"
           ? `Seat ${seatId} · Held in checkout (${info.label})`
           : kind === "vip"
-            ? `Seat ${seatId} · VIP: ${info.label}${vipExtra ? ` (${vipExtra})` : ""} (click to select)`
+            ? `Seat ${seatId} · VIP: ${info.label}${vipExtra ? ` (${vipExtra})` : ""}${selectHint}`
             : kind === "manual"
-              ? `Seat ${seatId} · ${info.label ? `Blocked for: ${info.label}` : "Manually blocked"} (click to select)`
+              ? `Seat ${seatId} · ${info.label ? `Blocked for: ${info.label}` : "Manually blocked"}${selectHint}`
               : `Seat ${seatId} · Available (click to select)`;
 
     let colorClass = "border border-[#DC1C24]/70 text-[#EF232C] hover:bg-[#DC1C24]/20 cursor-pointer";
     if (kind === "sold" || kind === "held") {
       colorClass = "bg-zinc-800 text-zinc-600 cursor-not-allowed";
     } else if (kind === "vip") {
-      colorClass = isSelected
-        ? "border-2 border-white bg-amber-500 text-black font-black shadow-md cursor-pointer"
-        : "border border-amber-400/80 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35 cursor-pointer";
+      colorClass = isBlockedUnavailable
+        ? "border border-amber-400/50 bg-amber-500/15 text-amber-200/75 cursor-not-allowed"
+        : isSelected
+          ? "border-2 border-white bg-amber-500 text-black font-black shadow-md cursor-pointer"
+          : "border border-amber-400/80 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35 cursor-pointer";
     } else if (kind === "manual") {
-      colorClass = isSelected
-        ? "border-2 border-white bg-sky-500 text-black font-black shadow-md cursor-pointer"
-        : "border border-sky-400/80 bg-sky-500/20 text-sky-200 hover:bg-sky-500/35 cursor-pointer";
+      colorClass = isBlockedUnavailable
+        ? "border border-sky-400/50 bg-sky-500/15 text-sky-200/75 cursor-not-allowed"
+        : isSelected
+          ? "border-2 border-white bg-sky-500 text-black font-black shadow-md cursor-pointer"
+          : "border border-sky-400/80 bg-sky-500/20 text-sky-200 hover:bg-sky-500/35 cursor-pointer";
     } else if (isSelected) {
       colorClass = "border-2 border-white bg-[#DC1C24] text-white font-black shadow-md shadow-[#DC1C24]/30 cursor-pointer";
     }
@@ -195,21 +216,23 @@ export default function AdminSeatMapPicker({
     <div className="space-y-4">
       {/* Show picker + summary counts */}
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <select
-          value={selectedShowKey}
-          onChange={(event) => {
-            onSelectShowKey(event.target.value);
-            onChangeSelectedSeats([]);
-          }}
-          aria-label="Choose show for seat map"
-          className="min-w-0 flex-1 border border-zinc-700 bg-black px-3 py-2.5 text-xs text-white outline-none focus:border-[#ff1736]"
-        >
-          {showOptions.map((opt) => (
-            <option key={opt.key} value={opt.key}>
-              {opt.label}{!opt.isActive ? " (Inactive)" : ""}
-            </option>
-          ))}
-        </select>
+        {!hideShowSelect && (
+          <select
+            value={selectedShowKey}
+            onChange={(event) => {
+              onSelectShowKey(event.target.value);
+              onChangeSelectedSeats([]);
+            }}
+            aria-label="Choose show for seat map"
+            className="min-w-0 flex-1 border border-zinc-700 bg-black px-3 py-2.5 text-xs text-white outline-none focus:border-[#ff1736]"
+          >
+            {showOptions.map((opt) => (
+              <option key={opt.key} value={opt.key}>
+                {opt.label}{!opt.isActive ? " (Inactive)" : ""}
+              </option>
+            ))}
+          </select>
+        )}
 
         <div className="flex flex-wrap items-center gap-2 text-[11px]">
           <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-semibold text-emerald-300">
@@ -224,6 +247,11 @@ export default function AdminSeatMapPicker({
           <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 font-semibold text-amber-300">
             {counts.vip} VIP
           </span>
+          {maxSeats && (
+            <span className="rounded-full border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-zinc-400">
+              Max {maxSeats} per ticket
+            </span>
+          )}
         </div>
       </div>
 
@@ -253,7 +281,7 @@ export default function AdminSeatMapPicker({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {blockedSeatsInShow.length > 0 && (
+          {allowBlockedSelection && blockedSeatsInShow.length > 0 && (
             <button
               type="button"
               onClick={selectAllBlocked}
@@ -281,7 +309,15 @@ export default function AdminSeatMapPicker({
       {/* 86-Seat Auditorium Grid */}
       <div className="rounded-xl border border-zinc-800 bg-black p-4">
         <p className="mb-3 text-center text-[11px] text-zinc-500">
-          Tap seats or click a <strong className="text-zinc-300">Row</strong> button to select/unselect an entire row. Click blocked seats (blue/gold) to unblock or reassign.
+          {allowBlockedSelection ? (
+            <>
+              Tap seats or click a <strong className="text-zinc-300">Row</strong> button to select/unselect an entire row. Click blocked seats (blue/gold) to unblock or reassign.
+            </>
+          ) : (
+            <>
+              Tap available seats or click a <strong className="text-zinc-300">Row</strong> button to select seats for this booking. Blocked (blue/gold) and sold seats cannot be booked for cash.
+            </>
+          )}
         </p>
 
         <div className="w-full max-w-full overflow-x-auto pb-2">
@@ -290,7 +326,9 @@ export default function AdminSeatMapPicker({
               const rowSeats = getRowSeats(rowConfig);
               const rowSelectableCount = rowSeats.filter((seat) => {
                 const kind = seatStatusMap.get(seat)?.kind;
-                return kind !== "sold" && kind !== "held";
+                if (kind === "sold" || kind === "held") return false;
+                if (!allowBlockedSelection && (kind === "manual" || kind === "vip")) return false;
+                return true;
               }).length;
               const rowSelectedCount = rowSeats.filter((seat) => selectedSet.has(seat)).length;
 

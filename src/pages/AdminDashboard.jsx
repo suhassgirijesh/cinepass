@@ -42,6 +42,19 @@ async function getFunctionErrorMessage(error, fallback) {
   return error?.message || fallback;
 }
 
+function getActiveHeldSeatSet(pendingHolds, slotKey) {
+  const nowTimestamp = Date.now();
+  return new Set(
+    (pendingHolds || [])
+      .filter(
+        (hold) =>
+          makeShowSlotKey(hold) === slotKey &&
+          (!hold.reservation_expires_at || new Date(hold.reservation_expires_at).getTime() > nowTimestamp)
+      )
+      .map((hold) => hold.seat)
+  );
+}
+
 export default function AdminDashboard({ user }) {
   const [allBookings, setAllBookings] = useState([]);
   const [pendingHolds, setPendingHolds] = useState([]);
@@ -587,7 +600,42 @@ export default function AdminDashboard({ user }) {
 
   const createCashBooking = async (event) => {
     event.preventDefault();
-    const selectedSeats = cashSeats.split(/[ ,]+/).map((seat) => seat.trim().toUpperCase()).filter(Boolean);
+    const { seats: selectedSeats, invalidSeats } = parseSeatList(cashSeats);
+    if (invalidSeats.length > 0) {
+      alert(`Invalid auditorium seat(s): ${invalidSeats.join(", ")}. Rows A–C have 1–12; rows D–H have 1–10.`);
+      return;
+    }
+    if (!selectedSeats.length) {
+      alert("Select at least one seat on the map or enter seat numbers.");
+      return;
+    }
+    if (selectedSeats.length > 10) {
+      alert("Cash bookings allow up to 10 seats per ticket.");
+      return;
+    }
+    const targetCashShow = blockScheduleOptions.find((show) => show.id === cashShowId);
+    if (targetCashShow) {
+      const cashSlotKey = makeShowSlotKey(targetCashShow);
+      const diagnostics = getSeatInputDiagnostics(selectedSeats, cashSlotKey, allBookings, seatBlocks);
+      const heldSeatSet = getActiveHeldSeatSet(pendingHolds, cashSlotKey);
+      const heldConflicts = selectedSeats.filter((seat) => heldSeatSet.has(seat));
+      const blockedConflicts = [
+        ...diagnostics.existingVipSeats,
+        ...diagnostics.promotableManualSeats,
+      ];
+      if (diagnostics.soldSeats.length > 0) {
+        alert(`Seat(s) already sold: ${diagnostics.soldSeats.join(", ")}.`);
+        return;
+      }
+      if (heldConflicts.length > 0) {
+        alert(`Seat(s) currently held in online checkout: ${heldConflicts.join(", ")}.`);
+        return;
+      }
+      if (blockedConflicts.length > 0) {
+        alert(`Blocked seat(s) cannot be cash-booked until unblocked: ${blockedConflicts.join(", ")}.`);
+        return;
+      }
+    }
     if (!cashCollected) {
       alert("Confirm that cash has been collected before creating a ticket.");
       return;
@@ -813,6 +861,13 @@ export default function AdminDashboard({ user }) {
       return compareSeats(a.seat, b.seat);
     });
   }, [seatBlocks, blockListShowFilter, blockListFilter, blockListSearch]);
+
+  const cashShowSlotKey = useMemo(() => {
+    const match = showSchedules.find((show) => show.id === cashShowId && show.is_active);
+    return match ? makeShowSlotKey(match) : "";
+  }, [showSchedules, cashShowId]);
+
+  const cashParsedSeats = useMemo(() => parseSeatList(cashSeats), [cashSeats]);
 
   const handleMapBlockAction = async (targetType) => {
     const targetShow = seatMapShowOptions.find((opt) => opt.key === effectiveMapShowKey);
@@ -1314,9 +1369,7 @@ export default function AdminDashboard({ user }) {
             showOptions={seatMapShowOptions}
             seatBlocks={seatBlocks}
             allBookings={allBookings}
-            pendingHolds={pendingHolds}
             onBlockSeats={blockSeatsForShow}
-            onBulkUnblockRows={bulkUnblockBlockRows}
             onRefreshSeatBlocks={refreshSeatBlocks}
           />
         )}
@@ -1454,47 +1507,147 @@ export default function AdminDashboard({ user }) {
           )}
         </section>
 
-        <section className="grid gap-4 lg:grid-cols-2">
-          <form onSubmit={saveTicketPrice} className="border border-zinc-800 bg-zinc-950 p-5">
-            <div className="mb-4 flex items-center gap-2">
-              <IndianRupee className="h-4 w-4 text-[#ff233d]" />
-              <div>
-                <h2 className="text-sm font-bold">Ticket price</h2>
-                <p className="mt-1 text-xs text-zinc-500">Applied to new bookings. Existing reservations keep their original price.</p>
-              </div>
-            </div>
-            <div className="flex gap-2">
-              <label className="flex flex-1 items-center border border-zinc-700 bg-black px-3 text-sm text-zinc-400">
-                ₹<input type="number" min="1" max="100000" step="0.01" required value={ticketPrice} onChange={(event) => setTicketPrice(event.target.value)} className="w-full bg-transparent px-2 py-2 text-white outline-none" aria-label="Ticket price in rupees" />
-              </label>
-              <button type="submit" disabled={savingPrice} className="inline-flex items-center gap-2 bg-[#ff1736] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#d90024] disabled:opacity-60"><Save className="h-4 w-4" />{savingPrice ? "Saving…" : "Save price"}</button>
-            </div>
-          </form>
-
-          <form onSubmit={createCashBooking} className="border border-zinc-800 bg-zinc-950 p-5">
-            <div className="mb-4 flex items-center gap-2">
-              <Ticket className="h-4 w-4 text-[#ff233d]" />
+        <form onSubmit={createCashBooking} className="space-y-4 rounded-2xl border border-zinc-800 bg-zinc-950 p-4 sm:p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <Ticket className="mt-0.5 h-4 w-4 text-[#ff233d]" />
               <div>
                 <h2 className="text-sm font-bold">Cash booking</h2>
-                <p className="mt-1 text-xs text-zinc-500">Record cash collected in person, reserve seats, and email the customer a confirmed M‑Ticket.</p>
+                <p className="mt-1 text-xs text-zinc-400">Select an active show, click seats on the interactive map (or type them), collect cash, and email a confirmed M‑Ticket.</p>
               </div>
             </div>
-            <div className="grid gap-2 sm:grid-cols-2">
-              <select required value={cashShowId} onChange={(event) => setCashShowId(event.target.value)} className="min-w-0 border border-zinc-700 bg-black px-3 py-2 text-sm text-white sm:col-span-2" aria-label="Show for cash booking">
+            {Number(ticketPrice) > 0 && cashParsedSeats.seats.length > 0 && (
+              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-bold text-emerald-300">
+                Collect ₹{(cashParsedSeats.seats.length * Number(ticketPrice)).toFixed(2)} ({cashParsedSeats.seats.length} × ₹{Number(ticketPrice).toFixed(2)})
+              </span>
+            )}
+          </div>
+
+          <div className="grid gap-5 xl:grid-cols-[340px_minmax(0,1fr)]">
+            <div className="space-y-3">
+              <select
+                required
+                value={cashShowId}
+                onChange={(event) => {
+                  setCashShowId(event.target.value);
+                  setCashSeats("");
+                }}
+                className="w-full min-w-0 border border-zinc-700 bg-black px-3 py-2 text-sm text-white outline-none focus:border-[#ff1736]"
+                aria-label="Show for cash booking"
+              >
                 <option value="">Select show</option>
-                {blockScheduleOptions.map((show) => <option key={show.id} value={show.id}>{show.movie_title} · {show.theater_name} · {formatShowDateLong(show.show_date)} · {formatShowTime(show.show_time)}</option>)}
+                {blockScheduleOptions.map((show) => (
+                  <option key={show.id} value={show.id}>
+                    {show.movie_title} · {show.theater_name} · {formatShowDateLong(show.show_date)} · {formatShowTime(show.show_time)}
+                  </option>
+                ))}
               </select>
-              <input required maxLength={120} value={cashCustomerName} onChange={(event) => setCashCustomerName(event.target.value)} placeholder="Customer name" className="min-w-0 border border-zinc-700 bg-black px-3 py-2 text-sm text-white placeholder:text-zinc-600" />
-              <input required type="email" maxLength={254} value={cashCustomerEmail} onChange={(event) => setCashCustomerEmail(event.target.value)} placeholder="Customer email" className="min-w-0 border border-zinc-700 bg-black px-3 py-2 text-sm text-white placeholder:text-zinc-600" />
-              <input required value={cashSeats} onChange={(event) => setCashSeats(event.target.value)} placeholder="Seats, e.g. A1, A2" className="min-w-0 border border-zinc-700 bg-black px-3 py-2 text-sm uppercase text-white placeholder:normal-case placeholder:text-zinc-600 sm:col-span-2" />
+
+              <input
+                required
+                maxLength={120}
+                value={cashCustomerName}
+                onChange={(event) => setCashCustomerName(event.target.value)}
+                placeholder="Customer name"
+                className="w-full min-w-0 border border-zinc-700 bg-black px-3 py-2 text-sm text-white placeholder:text-zinc-600 outline-none focus:border-[#ff1736]"
+              />
+
+              <input
+                required
+                type="email"
+                maxLength={254}
+                value={cashCustomerEmail}
+                onChange={(event) => setCashCustomerEmail(event.target.value)}
+                placeholder="Customer email"
+                className="w-full min-w-0 border border-zinc-700 bg-black px-3 py-2 text-sm text-white placeholder:text-zinc-600 outline-none focus:border-[#ff1736]"
+              />
+
+              <div>
+                <input
+                  required
+                  value={cashSeats}
+                  onChange={(event) => setCashSeats(event.target.value)}
+                  placeholder="Click seats on map or type A1, A2"
+                  aria-label="Seats for cash booking"
+                  className="w-full min-w-0 border border-zinc-700 bg-black px-3 py-2 text-sm uppercase text-white placeholder:normal-case placeholder:text-zinc-600 outline-none focus:border-[#ff1736]"
+                />
+                {cashParsedSeats.invalidSeats.length > 0 && (
+                  <p className="mt-1 text-[11px] text-rose-400">
+                    Invalid seat(s): {cashParsedSeats.invalidSeats.join(", ")}
+                  </p>
+                )}
+                {cashParsedSeats.seats.length > 10 && (
+                  <p className="mt-1 text-[11px] text-rose-400">
+                    Max 10 seats allowed per cash booking ({cashParsedSeats.seats.length} entered).
+                  </p>
+                )}
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={cashCollected}
+                  onChange={(event) => setCashCollected(event.target.checked)}
+                  className="accent-[#ff1736]"
+                />
+                I confirm the cash has been collected.
+              </label>
+
+              <button
+                type="submit"
+                disabled={creatingCashBooking || !cashShowId || !cashCollected}
+                className="inline-flex min-h-10 w-full items-center justify-center gap-2 bg-[#ff1736] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#d90024] disabled:opacity-50 cursor-pointer"
+              >
+                <Ticket className="h-4 w-4" />
+                {creatingCashBooking
+                  ? "Creating ticket…"
+                  : `Create cash M‑Ticket${cashParsedSeats.seats.length ? ` (${cashParsedSeats.seats.length})` : ""}`}
+              </button>
+
+              <p className="text-[11px] text-zinc-500">
+                The ticket appears for a signed-in Google account using the same email address. Cash bookings reserve seats immediately.
+              </p>
             </div>
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-              <label className="flex items-center gap-2 text-xs text-zinc-300"><input type="checkbox" checked={cashCollected} onChange={(event) => setCashCollected(event.target.checked)} className="accent-[#ff1736]" /> I confirm the cash has been collected.</label>
-              <button type="submit" disabled={creatingCashBooking || !cashShowId || !cashCollected} className="inline-flex items-center gap-2 bg-[#ff1736] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#d90024] disabled:opacity-50"><Ticket className="h-4 w-4" />{creatingCashBooking ? "Creating ticket…" : "Create cash M‑Ticket"}</button>
+
+            <div className="min-w-0">
+              {cashShowSlotKey ? (
+                <AdminSeatMapPicker
+                  showOptions={seatMapShowOptions}
+                  selectedShowKey={cashShowSlotKey}
+                  onSelectShowKey={() => {}}
+                  allBookings={allBookings}
+                  pendingHolds={pendingHolds}
+                  seatBlocks={seatBlocks}
+                  selectedSeats={cashParsedSeats.seats}
+                  onChangeSelectedSeats={(nextSeats) => setCashSeats(nextSeats.join(", "))}
+                  allowBlockedSelection={false}
+                  hideShowSelect={true}
+                  maxSeats={10}
+                />
+              ) : (
+                <div className="flex min-h-48 items-center justify-center rounded-xl border border-dashed border-zinc-800 bg-black/50 p-6 text-center text-xs text-zinc-500">
+                  Select an active show on the left to load the interactive 86-seat layout for cash booking.
+                </div>
+              )}
             </div>
-            <p className="mt-2 text-[11px] text-zinc-600">The ticket appears for a signed-in Google account using the same email address. Cash bookings reserve seats immediately.</p>
-          </form>
-        </section>
+          </div>
+        </form>
+
+        <form onSubmit={saveTicketPrice} className="flex flex-col gap-3 rounded-2xl border border-zinc-800 bg-zinc-950 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+          <div className="flex items-start gap-2.5">
+            <IndianRupee className="mt-0.5 h-4 w-4 text-[#ff233d]" />
+            <div>
+              <h2 className="text-sm font-bold">Ticket price</h2>
+              <p className="mt-1 text-xs text-zinc-500">Applied to new bookings. Existing reservations keep their original price.</p>
+            </div>
+          </div>
+          <div className="flex gap-2 sm:w-80">
+            <label className="flex flex-1 items-center border border-zinc-700 bg-black px-3 text-sm text-zinc-400">
+              ₹<input type="number" min="1" max="100000" step="0.01" required value={ticketPrice} onChange={(event) => setTicketPrice(event.target.value)} className="w-full bg-transparent px-2 py-2 text-white outline-none" aria-label="Ticket price in rupees" />
+            </label>
+            <button type="submit" disabled={savingPrice} className="inline-flex items-center gap-2 bg-[#ff1736] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#d90024] disabled:opacity-60 cursor-pointer"><Save className="h-4 w-4" />{savingPrice ? "Saving…" : "Save price"}</button>
+          </div>
+        </form>
         </>}
 
         {activeSection === "shows" && <>

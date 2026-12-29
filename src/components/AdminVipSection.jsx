@@ -10,13 +10,11 @@ import {
   RotateCcw,
   Search,
   Trash2,
-  Unlock,
   UserCheck,
   X,
 } from "lucide-react";
 import { supabase } from "../supabaseClient";
 import { formatScheduleTime, formatShowDateLong, formatShowTime } from "../utils/showSchedule";
-import AdminSeatMapPicker from "./AdminSeatMapPicker";
 import {
   buildVipCheckInText,
   compareSeats,
@@ -26,7 +24,6 @@ import {
   groupVipBlocks,
   makeShowSlotKey,
   parseSeatList,
-  sortSeats,
 } from "../utils/seatBlocks";
 
 export default function AdminVipSection({
@@ -35,18 +32,14 @@ export default function AdminVipSection({
   showOptions,
   seatBlocks,
   allBookings,
-  pendingHolds,
   onBlockSeats,
-  onBulkUnblockRows,
   onRefreshSeatBlocks,
 }) {
   const [selectedShowKey, setSelectedShowKey] = useState("");
   const [vipName, setVipName] = useState("");
-  const [selectedMapSeats, setSelectedMapSeats] = useState([]);
-  const [vipQuickInput, setVipQuickInput] = useState("");
+  const [vipSeatsInput, setVipSeatsInput] = useState("");
   const [vipNotes, setVipNotes] = useState("");
   const [savingVip, setSavingVip] = useState(false);
-  const [unblockingSelected, setUnblockingSelected] = useState(false);
 
   const [searchTerm, setSearchTerm] = useState("");
   const [showFilter, setShowFilter] = useState("all");
@@ -68,28 +61,12 @@ export default function AdminVipSection({
     return showOptions[0]?.key || "";
   }, [selectedShowKey, showOptions]);
 
+  const parsedVipSeats = useMemo(() => parseSeatList(vipSeatsInput), [vipSeatsInput]);
+
   const inputDiagnostics = useMemo(
-    () => getSeatInputDiagnostics(selectedMapSeats, effectiveShowKey, allBookings, seatBlocks),
-    [effectiveShowKey, selectedMapSeats, allBookings, seatBlocks]
+    () => getSeatInputDiagnostics(parsedVipSeats.seats, effectiveShowKey, allBookings, seatBlocks),
+    [effectiveShowKey, parsedVipSeats.seats, allBookings, seatBlocks]
   );
-
-  const selectedBlockedRows = useMemo(() => {
-    if (!effectiveShowKey || !selectedMapSeats.length) return [];
-    const selectedSet = new Set(selectedMapSeats);
-    return seatBlocks.filter(
-      (block) => makeShowSlotKey(block) === effectiveShowKey && selectedSet.has(block.seat)
-    );
-  }, [effectiveShowKey, selectedMapSeats, seatBlocks]);
-
-  const assignableSeatsForVip = useMemo(() => {
-    const blockedVipSet = new Set(
-      seatBlocks
-        .filter((b) => makeShowSlotKey(b) === effectiveShowKey && b.block_type === "vip")
-        .map((b) => b.seat)
-    );
-    const soldSet = new Set(inputDiagnostics.soldSeats);
-    return selectedMapSeats.filter((seat) => !blockedVipSet.has(seat) && !soldSet.has(seat));
-  }, [selectedMapSeats, seatBlocks, effectiveShowKey, inputDiagnostics.soldSeats]);
 
   const allVipGroups = useMemo(() => groupVipBlocks(seatBlocks), [seatBlocks]);
 
@@ -152,17 +129,6 @@ export default function AdminVipSection({
       ? "All shows"
       : showFilterOptions.find((opt) => opt.key === showFilter)?.label || "Selected show";
 
-  const handleApplyQuickSeats = () => {
-    const { seats, invalidSeats } = parseSeatList(vipQuickInput);
-    if (invalidSeats.length > 0) {
-      alert(`Invalid auditorium seat(s): ${invalidSeats.join(", ")}. Rows A–C have 1–12; rows D–H have 1–10.`);
-      return;
-    }
-    if (!seats.length) return;
-    setSelectedMapSeats(sortSeats([...new Set([...selectedMapSeats, ...seats])]));
-    setVipQuickInput("");
-  };
-
   const handleSubmitVipBlock = async (event) => {
     event.preventDefault();
     const targetShow = showOptions.find((s) => s.key === effectiveShowKey);
@@ -177,7 +143,7 @@ export default function AdminVipSection({
       theaterName: targetShow.theater_name,
       showDate: targetShow.show_date,
       showTime: targetShow.show_time,
-      rawSeats: assignableSeatsForVip.join(","),
+      rawSeats: vipSeatsInput,
       blockType: "vip",
       vipName,
       vipNotes,
@@ -186,20 +152,8 @@ export default function AdminVipSection({
 
     if (result?.ok) {
       setVipName("");
-      setSelectedMapSeats([]);
-      setVipQuickInput("");
+      setVipSeatsInput("");
       setVipNotes("");
-    }
-  };
-
-  const handleUnblockSelectedFromVipMap = async () => {
-    if (!selectedBlockedRows.length) return;
-    setUnblockingSelected(true);
-    const ok = await onBulkUnblockRows(selectedBlockedRows);
-    setUnblockingSelected(false);
-    if (ok) {
-      const removedSet = new Set(selectedBlockedRows.map((row) => row.seat));
-      setSelectedMapSeats((prev) => prev.filter((seat) => !removedSet.has(seat)));
     }
   };
 
@@ -389,7 +343,7 @@ export default function AdminVipSection({
     <div className="space-y-5">
       {/* Screen-only interactive UI */}
       <div className="space-y-5 print:hidden">
-        {/* Block VIP Seat(s) with Interactive Seat Map */}
+        {/* Block VIP Seat(s) */}
         <form onSubmit={handleSubmitVipBlock} className="space-y-4 rounded-2xl border border-zinc-800 bg-zinc-950 p-5">
           <div className="flex items-start gap-2.5">
             <span className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-amber-300">
@@ -398,23 +352,30 @@ export default function AdminVipSection({
             <div>
               <h2 className="text-sm font-bold text-white">Block complimentary VIP seats</h2>
               <p className="mt-1 text-xs text-zinc-400">
-                Choose a show, click seats or entire rows on the map below, and enter the VIP guest&apos;s name. You can also select blocked seats on the map to unblock them.
+                Choose a show, enter the VIP guest&apos;s name and seat numbers (or range like <code className="text-zinc-300">B1-B4</code>) to add them directly to the VIP check-in list.
               </p>
             </div>
           </div>
 
-          <AdminSeatMapPicker
-            showOptions={showOptions}
-            selectedShowKey={effectiveShowKey}
-            onSelectShowKey={setSelectedShowKey}
-            allBookings={allBookings}
-            pendingHolds={pendingHolds}
-            seatBlocks={seatBlocks}
-            selectedSeats={selectedMapSeats}
-            onChangeSelectedSeats={setSelectedMapSeats}
-          />
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <select
+              required
+              value={effectiveShowKey}
+              onChange={(event) => setSelectedShowKey(event.target.value)}
+              aria-label="Show for VIP seats"
+              className="min-w-0 border border-zinc-700 bg-black px-3 py-2.5 text-sm text-white outline-none focus:border-[#ff1736] lg:col-span-2"
+            >
+              {showOptions.length ? (
+                showOptions.map((opt) => (
+                  <option key={opt.key} value={opt.key}>
+                    {opt.label}{!opt.isActive ? " (Inactive)" : ""}
+                  </option>
+                ))
+              ) : (
+                <option value="">No shows available</option>
+              )}
+            </select>
 
-          <div className="grid gap-3 border-t border-zinc-800 pt-4 sm:grid-cols-2 lg:grid-cols-4">
             <input
               required
               maxLength={120}
@@ -426,75 +387,39 @@ export default function AdminVipSection({
             />
 
             <input
+              required
+              value={vipSeatsInput}
+              onChange={(event) => setVipSeatsInput(event.target.value)}
+              placeholder="Seats (e.g. A1, A2 or B1-B4)"
+              aria-label="VIP seats"
+              className="min-w-0 border border-zinc-700 bg-black px-3 py-2.5 text-sm uppercase text-white placeholder:normal-case placeholder:text-zinc-500 outline-none focus:border-[#ff1736]"
+            />
+
+            <input
               maxLength={200}
               value={vipNotes}
               onChange={(event) => setVipNotes(event.target.value)}
-              placeholder="Notes (role, phone — optional)"
+              placeholder="Notes (optional)"
               aria-label="VIP notes"
               className="min-w-0 border border-zinc-700 bg-black px-3 py-2.5 text-sm text-white placeholder:text-zinc-500 outline-none focus:border-[#ff1736]"
             />
-
-            <div className="flex gap-2">
-              <input
-                value={vipQuickInput}
-                onChange={(event) => setVipQuickInput(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    handleApplyQuickSeats();
-                  }
-                }}
-                placeholder="Quick select (e.g. D1-D4)"
-                aria-label="Quick type seats or range"
-                className="min-w-0 flex-1 border border-zinc-700 bg-black px-3 py-2 text-xs uppercase text-white placeholder:normal-case placeholder:text-zinc-500 outline-none focus:border-[#ff1736]"
-              />
-              <button
-                type="button"
-                disabled={!vipQuickInput.trim()}
-                onClick={handleApplyQuickSeats}
-                className="border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
-              >
-                Select
-              </button>
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="submit"
-                disabled={
-                  savingVip ||
-                  !effectiveShowKey ||
-                  !vipName.trim() ||
-                  assignableSeatsForVip.length === 0 ||
-                  inputDiagnostics.existingVipSeats.length > 0
-                }
-                className="inline-flex min-h-10 flex-1 items-center justify-center gap-2 bg-[#ff1736] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-[#d90024] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
-              >
-                <Crown className="h-4 w-4" />
-                {savingVip
-                  ? "Saving VIP…"
-                  : `Block ${assignableSeatsForVip.length || ""} VIP seat${assignableSeatsForVip.length === 1 ? "" : "s"}`}
-              </button>
-
-              {selectedBlockedRows.length > 0 && (
-                <button
-                  type="button"
-                  disabled={unblockingSelected}
-                  onClick={handleUnblockSelectedFromVipMap}
-                  className="inline-flex min-h-10 items-center justify-center gap-1.5 border border-rose-500/50 bg-rose-950/30 px-3 py-2 text-xs font-bold text-rose-200 hover:bg-rose-950/60 disabled:opacity-50 cursor-pointer"
-                >
-                  <Unlock className="h-3.5 w-3.5" />
-                  {unblockingSelected ? "Unblocking…" : `Unblock (${selectedBlockedRows.length})`}
-                </button>
-              )}
-            </div>
           </div>
 
-          {selectedMapSeats.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1 text-xs">
+              {parsedVipSeats.invalidSeats.length > 0 && (
+                <p className="text-rose-400">
+                  Invalid auditorium seat(s): {parsedVipSeats.invalidSeats.join(", ")}. Rows A–C have 1–12; rows D–H have 1–10.
+                </p>
+              )}
+              {inputDiagnostics.soldSeats.length > 0 && (
+                <p className="text-rose-400">
+                  Already sold to customers: {inputDiagnostics.soldSeats.join(", ")}.
+                </p>
+              )}
               {inputDiagnostics.existingVipSeats.length > 0 && (
                 <p className="text-rose-400">
-                  Already assigned to a VIP: {inputDiagnostics.existingVipSeats.join(", ")}. Deselect them to assign new VIP seats, or click Unblock.
+                  Already assigned to a VIP: {inputDiagnostics.existingVipSeats.join(", ")}.
                 </p>
               )}
               {inputDiagnostics.promotableManualSeats.length > 0 && (
@@ -503,7 +428,24 @@ export default function AdminVipSection({
                 </p>
               )}
             </div>
-          )}
+
+            <button
+              type="submit"
+              disabled={
+                savingVip ||
+                !effectiveShowKey ||
+                !vipName.trim() ||
+                parsedVipSeats.seats.length === 0 ||
+                parsedVipSeats.invalidSeats.length > 0
+              }
+              className="inline-flex min-h-10 items-center justify-center gap-2 bg-[#ff1736] px-5 py-2.5 text-xs font-bold text-white transition hover:bg-[#d90024] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+            >
+              <Crown className="h-4 w-4" />
+              {savingVip
+                ? "Saving VIP…"
+                : `Block ${parsedVipSeats.seats.length || ""} VIP seat${parsedVipSeats.seats.length === 1 ? "" : "s"}`}
+            </button>
+          </div>
         </form>
 
         {/* VIP Check-In List & Generator */}
