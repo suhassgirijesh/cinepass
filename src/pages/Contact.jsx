@@ -1,5 +1,6 @@
 import { ArrowLeft, Mail, Phone } from "lucide-react";
 import { Link } from "react-router-dom";
+import StrieveGridBadge from "../components/StrieveGridBadge";
 
 const contacts = [
   { name: "Suhas S Girjesh", phone: "+917483419489", displayPhone: "+91 74834 19489" },
@@ -47,6 +48,14 @@ export default function Contact() {
               </span>
             </a>
           ))}
+        </div>
+
+        <div className="mt-7 flex flex-col items-start justify-between gap-4 border border-white/10 bg-zinc-950 p-5 sm:flex-row sm:items-center">
+          <div>
+            <p className="text-xs uppercase tracking-[0.16em] text-zinc-500">Ownership</p>
+            <p className="mt-1 text-sm font-semibold text-white">CinePass is a Strieve Grid product</p>
+          </div>
+          <StrieveGridBadge />
         </div>
       </section>
     </main>

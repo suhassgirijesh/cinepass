@@ -177,7 +177,6 @@ export default function Home({ selectedCity }) {
       </section>
 
       {theater && <section className="mx-auto max-w-7xl px-5 pb-12 sm:px-8 sm:pb-16 lg:px-10"><div className="grid gap-6 border-y border-white/10 py-7 sm:grid-cols-[0.8fr_1.2fr] sm:items-center sm:gap-12"><div><p className="text-[10px] font-semibold uppercase tracking-[0.24em] text-[#ff233d]">Plan your visit</p><h2 className="mt-3 text-3xl font-bold sm:text-4xl">A seat for the story.</h2></div><div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between"><div className="space-y-2 text-sm text-zinc-400"><p className="flex items-center gap-2 text-white"><MapPin className="h-4 w-4 text-[#ff233d]" />{theater.name}</p>{theaterTimes.length > 0 && <p className="flex items-center gap-2"><Clock3 className="h-4 w-4 text-[#ff233d]" />{theaterTimes.join(" · ")}</p>}</div>{featuredMovie && <button type="button" onClick={() => navigate(`/movie/${featuredMovie.id}`)} className="inline-flex shrink-0 items-center gap-2 border border-white/20 px-5 py-3 text-sm text-white transition hover:border-[#ff1736] hover:text-[#ff5368]">See showtimes <ArrowUpRight className="h-4 w-4" /></button>}</div></div></section>}
-      <footer className="mx-auto max-w-7xl px-5 pb-10 text-xs text-zinc-600 sm:px-8 lg:px-10">Cinepass <span className="mx-2">·</span>{selectedCity}</footer>
     </main>
   );
 }

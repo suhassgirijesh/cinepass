@@ -3,6 +3,7 @@ import { Routes, Route, Link, useLocation, useNavigationType } from "react-route
 import { supabase } from "./supabaseClient";
 import Navbar from "./components/navbar";
 import AppErrorBoundary from "./components/AppErrorBoundary";
+import StrieveGridBadge from "./components/StrieveGridBadge";
 
 const CHUNK_RETRY_KEY = "cinepass-chunk-retry-at";
 const lazyRoute = (load) => lazy(() => load().then((module) => {
@@ -170,9 +171,12 @@ export default function App() {
           <Route path="/contact" element={<Contact />} />
         </Routes>
       </Suspense>
-      <footer className="border-t border-white/5 px-5 py-5 text-center text-[10px] tracking-[0.2em] text-zinc-600 print:hidden">
-        <Link to="/contact" className="mb-3 inline-block text-xs tracking-normal text-zinc-400 transition hover:text-[#ff5368]">Contact us</Link>
-        <div>CREATED BY EDITH</div>
+      <footer className="border-t border-white/5 px-5 py-7 text-center print:hidden">
+        <div className="mx-auto flex max-w-7xl flex-col items-center gap-3.5">
+          <Link to="/contact" className="text-xs text-zinc-400 transition hover:text-[#ff5368]">Contact us</Link>
+          <StrieveGridBadge compact />
+          <div className="text-[10px] tracking-[0.2em] text-zinc-500">CREATED BY EDITH</div>
+        </div>
       </footer>
     </div>
     </AppErrorBoundary>
