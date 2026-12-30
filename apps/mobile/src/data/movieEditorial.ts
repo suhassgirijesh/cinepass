@@ -1,9 +1,11 @@
-import type { ImageSourcePropType } from "react-native";
+import type { ImageProps } from "expo-image";
+
+type MovieAssetSource = NonNullable<ImageProps["source"]>;
 
 export interface PersonCredit {
   name: string;
   role: string;
-  image: ImageSourcePropType;
+  image: MovieAssetSource;
 }
 
 export interface MovieEditorial {
@@ -12,16 +14,16 @@ export interface MovieEditorial {
   language: string;
   duration: string;
   certificate: string;
-  poster: ImageSourcePropType;
-  banner: ImageSourcePropType;
+  poster: MovieAssetSource;
+  banner: MovieAssetSource;
   trailerUrl: string;
-  gallery: ImageSourcePropType[];
+  gallery: MovieAssetSource[];
   synopsis: string;
   cast: PersonCredit[];
   crew: PersonCredit[];
 }
 
-export const STRIEVE_GRID_LOGO: ImageSourcePropType = require("../../assets/movie/strieve-grid-logo.webp");
+export const STRIEVE_GRID_LOGO: MovieAssetSource = require("../../assets/movie/strieve-grid-logo.webp");
 
 export const MOVIE_EDITORIAL: MovieEditorial = {
   title: "C.O.D.E",

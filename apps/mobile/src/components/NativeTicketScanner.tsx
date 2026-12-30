@@ -54,7 +54,7 @@ export function NativeTicketScanner({ paused, onScan }: NativeTicketScannerProps
         barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
         onBarcodeScanned={paused ? undefined : handleBarcodeScanned}
       />
-      <View pointerEvents="none" style={styles.frameOverlay}>
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.frameOverlay]}>
         <View style={styles.frameBox} />
       </View>
     </View>
@@ -76,7 +76,6 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   frameOverlay: {
-    ...StyleSheet.absoluteFillObject,
     alignItems: "center",
     justifyContent: "center",
   },
