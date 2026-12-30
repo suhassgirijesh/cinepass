@@ -1,5 +1,5 @@
-import { getDefaultConfig } from "expo/metro-config";
-import path from "path";
+const { getDefaultConfig } = require("expo/metro-config");
+const path = require("path");
 
 const projectRoot = __dirname;
 const sharedRoot = path.resolve(projectRoot, "../../packages/shared");
@@ -13,4 +13,4 @@ config.resolver.nodeModulesPaths = [
   path.resolve(projectRoot, "node_modules"),
 ];
 
-export default config;
+module.exports = config;
