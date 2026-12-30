@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { readJsonBody, RequestBodyError } from "../_shared/http.ts";
+import { hasAllowedAuthProvider } from "../_shared/auth.ts";
 
 const appOrigin = "https://cinepass.shop";
 const allowedOrigins = new Set([appOrigin, "https://www.cinepass.shop", "https://cinepass-code.vercel.app"]);
@@ -29,9 +30,9 @@ Deno.serve(async (req: Request) => {
 
     const authClient = createClient(supabaseUrl, anonKey, { global: { headers: { Authorization: `Bearer ${token}` } } });
     const { data: { user }, error: authError } = await authClient.auth.getUser();
-    if (authError || !user || !user.email) return Response.json({ error: "Valid Google sign in is required." }, { status: 401, headers: corsHeaders });
-    if (user.app_metadata?.provider !== "google" && !user.app_metadata?.providers?.includes("google")) {
-      return Response.json({ error: "Sign in with Google to book." }, { status: 403, headers: corsHeaders });
+    if (authError || !user || !user.email) return Response.json({ error: "Valid Google or Apple sign in is required." }, { status: 401, headers: corsHeaders });
+    if (!hasAllowedAuthProvider(user)) {
+      return Response.json({ error: "Sign in with Google or Apple to book." }, { status: 403, headers: corsHeaders });
     }
 
     const { movieTitle, theaterName, showDate, showTime, showId, seats, customerName } = await readJsonBody(req);

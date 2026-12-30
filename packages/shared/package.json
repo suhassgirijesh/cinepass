@@ -1,0 +1,12 @@
+{
+  "name": "@cinepass/shared",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "exports": {
+    "./bookings": "./src/bookings.js",
+    "./revenue": "./src/revenue.js",
+    "./seatBlocks": "./src/seatBlocks.js",
+    "./showSchedule": "./src/showSchedule.js"
+  }
+}

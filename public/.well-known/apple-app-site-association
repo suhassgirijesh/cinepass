@@ -1,0 +1,15 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appID": "REPLACE_WITH_APPLE_TEAM_ID.shop.cinepass.app",
+        "paths": [
+          "/bookings",
+          "/bookings/*",
+          "/movie/*"
+        ]
+      }
+    ]
+  }
+}

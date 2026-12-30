@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { readJsonBody, RequestBodyError } from "../_shared/http.ts";
+import { hasAllowedAuthProvider } from "../_shared/auth.ts";
 
 const appOrigin = "https://cinepass.shop";
 const allowedOrigins = new Set([appOrigin, "https://www.cinepass.shop", "https://cinepass-code.vercel.app"]);
@@ -87,8 +88,8 @@ async function sendBookingConfirmation(rows: any[], bookingId: string) {
     });
     const { data: { user }, error: authError } = await authClient.auth.getUser();
     if (authError || !user || !user.email) return json({ error: "Valid sign in is required." }, 401);
-    if (user.app_metadata?.provider !== "google" && !user.app_metadata?.providers?.includes("google")) {
-      return json({ error: "Sign in with Google to view tickets." }, 403);
+    if (!hasAllowedAuthProvider(user)) {
+      return json({ error: "Sign in with Google or Apple to view tickets." }, 403);
     }
 
     const body = await readJsonBody(req);
