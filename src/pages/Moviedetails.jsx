@@ -13,6 +13,8 @@ import {
 import { MOVIE_EDITORIAL } from "../data/mockdata";
 import { supabase } from "../supabaseClient";
 import { formatShowDate, formatShowTime, formatScheduleTime, showBookingStatus } from "../utils/showSchedule";
+import LazyImage from "../components/LazyImage";
+import { ShowtimesSkeleton, SkeletonBlock } from "../components/Skeletons";
 
 export default function MovieDetails() {
   const { id } = useParams();
@@ -227,9 +229,13 @@ export default function MovieDetails() {
               maskComposite: "intersect",
             }}
           >
-            <img
+            <LazyImage
               src={movie.banner}
               alt={`${movie.title} Banner`}
+              loading="eager"
+              fetchPriority="low"
+              decoding="async"
+              wrapperClassName="w-full h-full"
               className="w-full h-full object-contain object-right opacity-90"
             />
             {/* Extra Soft Left & Bottom Feathering */}
@@ -253,7 +259,7 @@ export default function MovieDetails() {
           <div className="flex flex-col md:flex-row items-center md:items-end gap-8">
             {/* Keep the poster's original proportions and show the complete artwork. */}
             <div className="relative flex min-h-80 w-72 shrink-0 items-center justify-center overflow-hidden rounded-2xl border-2 border-[#DC1C24]/50 bg-zinc-950 p-6 text-center shadow-[0_20px_60px_rgba(0,0,0,0.95)] sm:w-80 md:min-h-[28rem] md:w-[420px]">
-              {movie.poster ? <img src={movie.poster} alt={movie.title} className="absolute inset-0 block h-full w-full object-contain" /> : <h2 className="break-words text-3xl font-black text-white">{movie.title}</h2>}
+              {movie.poster ? <LazyImage src={movie.poster} alt={movie.title} loading="eager" fetchPriority="high" decoding="async" wrapperClassName="absolute inset-0 h-full w-full" className="block h-full w-full object-contain" /> : <h2 className="break-words text-3xl font-black text-white">{movie.title}</h2>}
               <button
                 type="button"
                 disabled={!firstBookableShow || ticketPrice === null}
@@ -374,7 +380,12 @@ export default function MovieDetails() {
 
             {/* Date Pills */}
             <div className="flex flex-wrap items-center gap-2">
-              {!scheduleLoaded && <span className="text-xs text-zinc-500">Loading show dates…</span>}
+              {!scheduleLoaded && (
+                <>
+                  <SkeletonBlock className="h-9 w-28 rounded-xl" />
+                  <SkeletonBlock className="h-9 w-28 rounded-xl" />
+                </>
+              )}
               {showDates.map((showDate) => {
                 const isActive = effectiveSelectedDate === showDate;
                 return (
@@ -397,6 +408,7 @@ export default function MovieDetails() {
 
           {/* Theater Cards */}
           <div className="space-y-4">
+            {!scheduleLoaded && <ShowtimesSkeleton />}
             {scheduleLoaded && !theatersToShow.length && <p className="border border-white/10 bg-zinc-950 p-5 text-sm text-zinc-400">No showtimes are currently listed. Please check back later.</p>}
             {theatersToShow.map((theater) => (
               <div
@@ -470,11 +482,13 @@ export default function MovieDetails() {
                   className="rounded-xl bg-zinc-950 border border-white/10 p-4 text-center space-y-2.5"
                 >
                   <div className="w-20 h-20 mx-auto rounded-full overflow-hidden border-2 border-[#DC1C24]/50 bg-black">
-                    <img
+                    <LazyImage
                       src={person.image}
                       alt={person.name}
                       loading="lazy"
                       decoding="async"
+                      wrapperClassName="w-full h-full rounded-full"
+                      skeletonClassName="rounded-full"
                       className="w-full h-full object-cover"
                     />
                   </div>
@@ -505,11 +519,13 @@ export default function MovieDetails() {
                   className="rounded-xl bg-zinc-950 border border-white/10 p-4 text-center space-y-2.5"
                 >
                   <div className="w-20 h-20 mx-auto rounded-full overflow-hidden border-2 border-white/15 bg-black">
-                    <img
+                    <LazyImage
                       src={member.image}
                       alt={member.name}
                       loading="lazy"
                       decoding="async"
+                      wrapperClassName="w-full h-full rounded-full"
+                      skeletonClassName="rounded-full"
                       className="w-full h-full object-cover"
                     />
                   </div>

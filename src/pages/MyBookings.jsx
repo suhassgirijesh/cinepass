@@ -15,6 +15,8 @@ import { supabase } from "../supabaseClient";
 import { MOVIE_EDITORIAL } from "../data/mockdata";
 import { compareSeats } from "../utils/seatBlocks";
 import { QRCodeSVG } from "qrcode.react";
+import LazyImage from "../components/LazyImage";
+import { MyBookingsSkeleton } from "../components/Skeletons";
 
 export default function MyBookings({ user }) {
   const [myTickets, setMyTickets] = useState([]);
@@ -275,7 +277,7 @@ export default function MyBookings({ user }) {
         </div>
 
         {loading ? (
-          <p className="text-sm text-zinc-400">Loading your tickets...</p>
+          <MyBookingsSkeleton />
         ) : myTickets.length === 0 ? (
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-10 text-center">
             <p className="text-zinc-300 font-semibold">
@@ -292,7 +294,7 @@ export default function MyBookings({ user }) {
                 key={ticket.id}
                 className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden flex flex-col sm:flex-row shadow-xl"
               >
-                {ticket.poster ? <img src={ticket.poster} alt={ticket.movieTitle} loading="lazy" decoding="async" className="w-36 h-auto self-center object-contain sm:self-auto" /> : <div aria-hidden="true" className="flex min-h-40 w-full items-center justify-center bg-black px-4 text-center text-xl font-black text-zinc-500 sm:w-36">{ticket.movieTitle}</div>}
+                {ticket.poster ? <LazyImage src={ticket.poster} alt={ticket.movieTitle} loading="lazy" decoding="async" wrapperClassName="aspect-[2/3] w-36 shrink-0 self-center bg-black sm:self-auto" className="h-full w-full object-cover" /> : <div aria-hidden="true" className="flex min-h-40 w-full items-center justify-center bg-black px-4 text-center text-xl font-black text-zinc-500 sm:w-36">{ticket.movieTitle}</div>}
                 <div className="p-5 flex-1 flex flex-col justify-between gap-4">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>

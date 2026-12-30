@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   ShieldCheck,
   Ticket,
@@ -23,9 +23,11 @@ import {
 } from "lucide-react";
 import { supabase } from "../supabaseClient";
 import { dateTimeInputToIso, dateTimeInputValue, formatShowDateLong, formatScheduleTime, formatShowTime, toTimeInputValue } from "../utils/showSchedule";
-import TicketScanner from "../components/TicketScanner";
-import AdminVipSection from "../components/AdminVipSection";
 import AdminSeatMapPicker from "../components/AdminSeatMapPicker";
+import { SkeletonBlock } from "../components/Skeletons";
+
+const TicketScanner = lazy(() => import("../components/TicketScanner"));
+const AdminVipSection = lazy(() => import("../components/AdminVipSection"));
 import { compareSeats, formatShowSlot, getSeatInputDiagnostics, groupVipBlocks, makeBlockKey, makeShowSlotKey, parseSeatList, sortSeats } from "../utils/seatBlocks";
 import { formatInrFromPaise, summarizeRevenueByShow } from "../utils/revenue";
 import { groupBookingsByOrder } from "../utils/bookings";
@@ -1488,15 +1490,17 @@ export default function AdminDashboard({ user }) {
         </section>}
 
         {activeSection === "vips" && (
-          <AdminVipSection
-            userId={user.id}
-            showSchedules={showSchedules}
-            showOptions={seatMapShowOptions}
-            seatBlocks={seatBlocks}
-            allBookings={allBookings}
-            onBlockSeats={blockSeatsForShow}
-            onRefreshSeatBlocks={refreshSeatBlocks}
-          />
+          <Suspense fallback={<SkeletonBlock className="h-64 w-full rounded-2xl" />}>
+            <AdminVipSection
+              userId={user.id}
+              showSchedules={showSchedules}
+              showOptions={seatMapShowOptions}
+              seatBlocks={seatBlocks}
+              allBookings={allBookings}
+              onBlockSeats={blockSeatsForShow}
+              onRefreshSeatBlocks={refreshSeatBlocks}
+            />
+          </Suspense>
         )}
 
         {activeSection === "operations" && <>
@@ -1826,7 +1830,9 @@ export default function AdminDashboard({ user }) {
                 <span className="text-xs font-normal text-zinc-500">Camera stays off until you open it.</span>
               </button>
             ) : <>
-              <TicketScanner onDecode={handleScanDecode} />
+              <Suspense fallback={<SkeletonBlock className="h-64 w-full max-w-sm rounded-xl" />}>
+                <TicketScanner onDecode={handleScanDecode} />
+              </Suspense>
               <button type="button" onClick={() => setScannerOpen(false)} className="mt-2 text-xs font-semibold text-zinc-400 hover:text-white">Close camera</button>
             </>}
             <form onSubmit={(event) => { event.preventDefault(); void scanTicket(); }} className="mt-4 flex max-w-sm gap-2">

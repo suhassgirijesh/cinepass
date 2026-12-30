@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import { supabase } from "../supabaseClient";
 import PaymentModal from "../components/PaymentModal";
+import { SeatMapSkeleton } from "../components/Skeletons";
 import { formatShowDateLong, formatScheduleTime, showBookingStatus } from "../utils/showSchedule";
 import { SRV_SEAT_LAYOUT } from "../utils/seatBlocks";
 
@@ -352,6 +353,9 @@ export default function SeatSelection({ user }) {
           </div>
         </div>
 
+        {seatAvailabilityStatus === "loading" ? (
+          <SeatMapSkeleton />
+        ) : (
         <div className="w-full max-w-full overflow-x-auto pb-4">
           <div className="min-w-max space-y-2.5">
           {SRV_SEAT_LAYOUT.map((rowConfig) => (
@@ -390,6 +394,7 @@ export default function SeatSelection({ user }) {
           ))}
           </div>
         </div>
+        )}
 
         <div className="mt-10 w-[min(90vw,32rem)] text-center">
           <div className="h-2 bg-gradient-to-r from-transparent via-[#DC1C24] to-transparent rounded-full shadow-lg shadow-[#DC1C24]/40" />

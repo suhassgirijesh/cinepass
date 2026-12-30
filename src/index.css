@@ -98,6 +98,26 @@ body {
   animation: marquee-left 28s linear infinite;
 }
 
+@keyframes cinepass-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.cinepass-skeleton {
+  background: linear-gradient(
+    110deg,
+    rgb(24 24 27 / 0.92) 8%,
+    rgb(48 48 56 / 0.85) 18%,
+    rgb(24 24 27 / 0.92) 33%
+  );
+  background-size: 200% 100%;
+  animation: cinepass-shimmer 1.6s linear infinite;
+}
+
 .animate-marquee-right {
   display: flex;
   width: max-content;

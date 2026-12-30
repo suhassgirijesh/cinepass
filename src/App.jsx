@@ -4,6 +4,7 @@ import { supabase } from "./supabaseClient";
 import Navbar from "./components/navbar";
 import AppErrorBoundary from "./components/AppErrorBoundary";
 import StrieveGridBadge from "./components/StrieveGridBadge";
+import { PageSkeleton } from "./components/Skeletons";
 
 const CHUNK_RETRY_KEY = "cinepass-chunk-retry-at";
 const lazyRoute = (load) => lazy(() => load().then((module) => {
@@ -155,7 +156,7 @@ export default function App() {
         setSearchQuery={setSearchQuery}
         user={user}
       />
-      <Suspense fallback={<main aria-busy="true" className="min-h-[70vh] bg-black" />}>
+      <Suspense fallback={<PageSkeleton />}>
         <Routes>
           <Route
             path="/"
@@ -166,8 +167,8 @@ export default function App() {
             element={<MovieDetails selectedCity={selectedCity} />}
           />
           <Route path="/seats/:id" element={<SeatSelection user={user} />} />
-          <Route path="/bookings" element={authReady ? <MyBookings user={user} /> : <div className="min-h-screen bg-black" />} />
-          <Route path="/admin" element={authReady ? <AdminDashboard user={user} /> : <div className="min-h-screen bg-black" />} />
+          <Route path="/bookings" element={authReady ? <MyBookings user={user} /> : <PageSkeleton />} />
+          <Route path="/admin" element={authReady ? <AdminDashboard user={user} /> : <PageSkeleton />} />
           <Route path="/contact" element={<Contact />} />
         </Routes>
       </Suspense>

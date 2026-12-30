@@ -4,6 +4,8 @@ import { ArrowLeft, ArrowRight, ArrowUpRight, CalendarDays, Clock3, MapPin, Tick
 import { MOVIE_EDITORIAL } from "../data/mockdata";
 import { supabase } from "../supabaseClient";
 import { formatShowDateLong, formatShowTime } from "../utils/showSchedule";
+import LazyImage from "../components/LazyImage";
+import { HomeHeroSkeleton, HomeGridSkeleton } from "../components/Skeletons";
 
 export default function Home({ selectedCity }) {
   const navigate = useNavigate();
@@ -88,7 +90,7 @@ export default function Home({ selectedCity }) {
 
   return (
     <main className="min-h-screen bg-black text-white">
-      {!scheduleLoaded && <section role="status" className="flex min-h-[60vh] items-center justify-center border-b border-white/10 px-5 text-sm text-zinc-400">Loading current screenings…</section>}
+      {!scheduleLoaded && <HomeHeroSkeleton />}
       {scheduleLoaded && !featuredMovie && <section className="flex min-h-[50vh] items-center justify-center border-b border-white/10 px-5 text-center text-sm text-zinc-400">No active screenings are available right now.</section>}
       {featuredMovie && (
         <section className="relative overflow-hidden border-b border-white/10 bg-black">
@@ -143,7 +145,15 @@ export default function Home({ selectedCity }) {
                         zIndex: 10 - distance,
                       }}
                     >
-                      <img src={poster} alt={isActive ? `${featuredMovie.title} poster ${index + 1}` : ""} fetchPriority={isActive && activePoster === 0 ? "high" : "auto"} decoding="async" className="block h-auto max-h-[250px] w-auto max-w-[min(70vw,230px)] object-contain sm:max-h-[320px] sm:max-w-[260px] lg:max-h-[370px] lg:max-w-[300px]" />
+                      <LazyImage
+                        src={poster}
+                        alt={isActive ? `${featuredMovie.title} poster ${index + 1}` : ""}
+                        loading={isActive ? "eager" : "lazy"}
+                        fetchPriority={isActive && activePoster === 0 ? "high" : "auto"}
+                        decoding="async"
+                        wrapperClassName="h-[250px] w-[167px] bg-zinc-950 sm:h-[320px] sm:w-[214px] lg:h-[370px] lg:w-[247px]"
+                        className="block h-full w-full object-contain"
+                      />
                     </button>
                   );
                 })}
@@ -166,12 +176,12 @@ export default function Home({ selectedCity }) {
           <div><p className="text-[10px] font-semibold uppercase tracking-[0.24em] text-[#ff233d]">The programme</p><h2 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">Now showing</h2></div>
           <span className="pb-1 text-xs text-zinc-500">{liveMovies.length} {liveMovies.length === 1 ? "film" : "films"}</span>
         </div>
-        {!scheduleLoaded ? <p className="py-10 text-sm text-zinc-400">Loading current films…</p> : liveMovies.length ? (
+        {!scheduleLoaded ? <HomeGridSkeleton /> : liveMovies.length ? (
           <div className="grid grid-cols-2 gap-x-5 gap-y-9 sm:grid-cols-3 sm:gap-x-7 lg:grid-cols-3 lg:gap-x-9">
             {liveMovies.map((movie) => (
               <button key={movie.id} type="button" onClick={() => navigate(`/movie/${movie.id}`)} className="group min-w-0 text-left">
                 <div className="relative overflow-hidden border border-white/10 bg-zinc-950">
-                  {movie.poster ? <img src={movie.poster} alt={`${movie.title} film poster`} loading="lazy" decoding="async" className="block h-auto w-full" /> : <div className="flex min-h-40 items-center justify-center px-3 text-center text-2xl font-bold text-zinc-300">{movie.title}</div>}
+                  {movie.poster ? <LazyImage src={movie.poster} alt={`${movie.title} film poster`} loading="lazy" decoding="async" wrapperClassName="aspect-[2/3] w-full bg-zinc-950" className="block h-full w-full object-cover transition duration-500 group-hover:scale-[1.02]" /> : <div className="flex min-h-40 items-center justify-center px-3 text-center text-2xl font-bold text-zinc-300">{movie.title}</div>}
                   <span className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 bg-black/90 px-2.5 py-1.5 text-[10px] uppercase tracking-wider text-white opacity-0 transition group-hover:opacity-100"><Ticket className="h-3 w-3 text-[#ff233d]" /> Book</span>
                 </div>
                 <div className="flex items-start justify-between gap-2 border-b border-white/10 py-3">
