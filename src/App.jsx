@@ -1,10 +1,11 @@
-import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef } from "react";
+import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { Routes, Route, Link, useLocation, useNavigationType } from "react-router-dom";
 import { supabase } from "./supabaseClient";
 import Navbar from "./components/navbar";
 import AppErrorBoundary from "./components/AppErrorBoundary";
 import StrieveGridBadge from "./components/StrieveGridBadge";
 import { PageSkeleton } from "./components/Skeletons";
+import { getClampedTimeoutMs } from "./utils/scannerAccess";
 
 const CHUNK_RETRY_KEY = "cinepass-chunk-retry-at";
 const lazyRoute = (load) => lazy(() => load().then((module) => {
@@ -63,6 +64,147 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [user, setUser] = useState(null);
   const [authReady, setAuthReady] = useState(false);
+  const [scannerAccess, setScannerAccess] = useState({
+    checked: false,
+    userId: null,
+    isScanner: false,
+    expiresAt: null,
+    label: null,
+    expiredNotice: false,
+  });
+  const lastScannerCheckRef = useRef({ userId: null, at: 0 });
+  const scannerUserIdRef = useRef(null);
+  const isAdminUser = user?.app_metadata?.role === "admin";
+
+  useEffect(() => {
+    scannerUserIdRef.current = user?.id ?? null;
+  }, [user]);
+
+  const refreshScannerAccess = useCallback(async (force = false, markExpiredOnDenied = false) => {
+    const currentUser = user;
+    if (!currentUser || currentUser.app_metadata?.role === "admin") {
+      lastScannerCheckRef.current = { userId: null, at: 0 };
+      setScannerAccess({
+        checked: true,
+        userId: currentUser?.id ?? null,
+        isScanner: false,
+        expiresAt: null,
+        label: null,
+        expiredNotice: false,
+      });
+      return;
+    }
+
+    const now = Date.now();
+    if (
+      !force &&
+      lastScannerCheckRef.current.userId === currentUser.id &&
+      now - lastScannerCheckRef.current.at < 15_000
+    ) {
+      return;
+    }
+    lastScannerCheckRef.current = { userId: currentUser.id, at: now };
+
+    const { data, error } = await supabase.rpc("get_my_scanner_access");
+    if (scannerUserIdRef.current !== currentUser.id) return;
+    if (error) {
+      setScannerAccess((prev) => ({
+        checked: true,
+        userId: currentUser.id,
+        isScanner: false,
+        expiresAt: null,
+        label: null,
+        expiredNotice:
+          markExpiredOnDenied || (prev.userId === currentUser.id && prev.isScanner),
+      }));
+      return;
+    }
+
+    const row = Array.isArray(data) ? data[0] : data;
+    const isActive =
+      Boolean(row?.is_scanner) &&
+      (!row.expires_at || new Date(row.expires_at).getTime() > Date.now());
+
+    setScannerAccess((prev) => ({
+      checked: true,
+      userId: currentUser.id,
+      isScanner: isActive,
+      expiresAt: isActive ? row.expires_at : null,
+      label: isActive ? row.label : null,
+      expiredNotice:
+        !isActive &&
+        (markExpiredOnDenied ||
+          (prev.userId === currentUser.id && (prev.isScanner || prev.expiredNotice))),
+    }));
+  }, [user]);
+
+  useEffect(() => {
+    if (!authReady) return undefined;
+    if (!user || isAdminUser) {
+      lastScannerCheckRef.current = { userId: null, at: 0 };
+      queueMicrotask(() => {
+        setScannerAccess({
+          checked: true,
+          userId: user?.id ?? null,
+          isScanner: false,
+          expiresAt: null,
+          label: null,
+          expiredNotice: false,
+        });
+      });
+      return undefined;
+    }
+
+    queueMicrotask(() => {
+      void refreshScannerAccess(true);
+    });
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        void refreshScannerAccess(false);
+      }
+    };
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    return () => {
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+    };
+  }, [authReady, user, isAdminUser, refreshScannerAccess]);
+
+  useEffect(() => {
+    if (!scannerAccess.isScanner || !scannerAccess.expiresAt) return undefined;
+    const remainingMs = new Date(scannerAccess.expiresAt).getTime() - Date.now();
+    if (remainingMs <= 0) {
+      queueMicrotask(() => {
+        setScannerAccess((prev) => ({
+          ...prev,
+          isScanner: false,
+          expiresAt: null,
+          label: null,
+          expiredNotice: true,
+        }));
+      });
+      return undefined;
+    }
+
+    const timeoutMs = getClampedTimeoutMs(scannerAccess.expiresAt);
+    const timer = window.setTimeout(() => {
+      if (new Date(scannerAccess.expiresAt).getTime() <= Date.now()) {
+        setScannerAccess((prev) => ({
+          ...prev,
+          isScanner: false,
+          expiresAt: null,
+          label: null,
+          expiredNotice: true,
+        }));
+      } else {
+        void refreshScannerAccess(true);
+      }
+    }, timeoutMs);
+
+    return () => window.clearTimeout(timer);
+  }, [scannerAccess.isScanner, scannerAccess.expiresAt, refreshScannerAccess]);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -155,6 +297,7 @@ export default function App() {
         searchQuery={searchQuery}
         setSearchQuery={setSearchQuery}
         user={user}
+        scannerAccess={scannerAccess}
       />
       <Suspense fallback={<PageSkeleton />}>
         <Routes>
@@ -168,7 +311,20 @@ export default function App() {
           />
           <Route path="/seats/:id" element={<SeatSelection user={user} />} />
           <Route path="/bookings" element={authReady ? <MyBookings user={user} /> : <PageSkeleton />} />
-          <Route path="/admin" element={authReady ? <AdminDashboard user={user} /> : <PageSkeleton />} />
+          <Route
+            path="/admin"
+            element={
+              authReady ? (
+                <AdminDashboard
+                  user={user}
+                  scannerAccess={scannerAccess}
+                  onRefreshScannerAccess={refreshScannerAccess}
+                />
+              ) : (
+                <PageSkeleton />
+              )
+            }
+          />
           <Route path="/contact" element={<Contact />} />
         </Routes>
       </Suspense>

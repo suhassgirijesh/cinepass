@@ -1,4 +1,5 @@
-import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { lazy, Suspense, useState, useEffect, useCallback, useMemo } from "react";
+import { Link } from "react-router-dom";
 import {
   ShieldCheck,
   Ticket,
@@ -13,21 +14,28 @@ import {
   Unlock,
   Save,
   QrCode,
-  CheckCircle2,
-  XCircle,
   ChevronLeft,
   ChevronRight,
   LayoutDashboard,
   CalendarDays,
   Crown,
+  UserCheck,
+  Clock,
 } from "lucide-react";
 import { supabase } from "../supabaseClient";
 import { dateTimeInputToIso, dateTimeInputValue, formatShowDateLong, formatScheduleTime, formatShowTime, toTimeInputValue } from "../utils/showSchedule";
 import AdminSeatMapPicker from "../components/AdminSeatMapPicker";
-import { SkeletonBlock } from "../components/Skeletons";
+import TicketScannerPanel from "../components/TicketScannerPanel";
+import { PageSkeleton, SkeletonBlock } from "../components/Skeletons";
+import {
+  applyScannerRealtimeChange,
+  formatRemainingTime,
+  getScannerGrantStatus,
+  SCANNER_ADMIN_COLUMNS,
+} from "../utils/scannerAccess";
 
-const TicketScanner = lazy(() => import("../components/TicketScanner"));
 const AdminVipSection = lazy(() => import("../components/AdminVipSection"));
+const AdminScannersSection = lazy(() => import("../components/AdminScannersSection"));
 import { compareSeats, formatShowSlot, getSeatInputDiagnostics, groupVipBlocks, makeBlockKey, makeShowSlotKey, parseSeatList, sortSeats } from "../utils/seatBlocks";
 import { formatInrFromPaise, summarizeRevenueByShow } from "../utils/revenue";
 import { groupBookingsByOrder } from "../utils/bookings";
@@ -102,19 +110,20 @@ function getActiveHeldSeatSet(pendingHolds, slotKey) {
   );
 }
 
-export default function AdminDashboard({ user }) {
+export default function AdminDashboard({ user, scannerAccess, onRefreshScannerAccess }) {
   const [allBookings, setAllBookings] = useState([]);
   const [pendingHolds, setPendingHolds] = useState([]);
   const [searchTerm, setSearchTerm] = useState("");
   const [bookingShowFilter, setBookingShowFilter] = useState("all");
   const [bookingPage, setBookingPage] = useState(1);
   const [activeSection, setActiveSection] = useState("overview");
-  const [scannerOpen, setScannerOpen] = useState(false);
   const [loadingData, setLoadingData] = useState(true);
   const [ticketPrice, setTicketPrice] = useState("");
   const [savingPrice, setSavingPrice] = useState(false);
   const [seatBlocks, setSeatBlocks] = useState([]);
   const [showSchedules, setShowSchedules] = useState([]);
+  const [temporaryScanners, setTemporaryScanners] = useState([]);
+  const [scannerClockMs, setScannerClockMs] = useState(() => Date.now());
   const [editingShowId, setEditingShowId] = useState(null);
   const [savingShow, setSavingShow] = useState(false);
   const [showForm, setShowForm] = useState({
@@ -152,12 +161,30 @@ export default function AdminDashboard({ user }) {
   const [cashCollected, setCashCollected] = useState(false);
   const [creatingCashBooking, setCreatingCashBooking] = useState(false);
   const [resendingCashBooking, setResendingCashBooking] = useState(null);
-  const [scanInput, setScanInput] = useState("");
-  const [scanResult, setScanResult] = useState(null);
-  const [scanning, setScanning] = useState(false);
-  const scanInFlight = useRef(false);
 
   const isAdmin = user?.app_metadata?.role === "admin";
+  const isTempScanner = Boolean(
+    user &&
+    !isAdmin &&
+    scannerAccess?.userId === user.id &&
+    scannerAccess?.isScanner
+  );
+
+  useEffect(() => {
+    if (!isAdmin && !isTempScanner) return undefined;
+    const timer = window.setInterval(() => setScannerClockMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [isAdmin, isTempScanner]);
+
+  useEffect(() => {
+    if (!isTempScanner || typeof onRefreshScannerAccess !== "function") return undefined;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void onRefreshScannerAccess(true);
+      }
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [isTempScanner, onRefreshScannerAccess]);
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -187,14 +214,16 @@ export default function AdminDashboard({ user }) {
     };
 
     const fetchAdminControls = async () => {
-      const [{ data: pricing }, { data: blocks }, { data: shows }] = await Promise.all([
+      const [{ data: pricing }, { data: blocks }, { data: shows }, { data: scanners }] = await Promise.all([
         supabase.from("ticket_pricing").select("price_paise").eq("singleton", true).maybeSingle(),
         supabase.from("seat_blocks").select(SEAT_BLOCK_ADMIN_COLUMNS).order("created_at", { ascending: false }),
         supabase.from("shows").select(SHOW_ADMIN_COLUMNS).order("show_date").order("show_time"),
+        supabase.from("temporary_scanners").select(SCANNER_ADMIN_COLUMNS).order("created_at", { ascending: false }),
       ]);
       if (pricing) setTicketPrice((Number(pricing.price_paise) / 100).toString());
       if (blocks) setSeatBlocks(blocks);
       if (shows) setShowSchedules(shows);
+      if (scanners) setTemporaryScanners(scanners);
     };
 
     fetchAllBookings();
@@ -212,6 +241,9 @@ export default function AdminDashboard({ user }) {
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "seat_blocks" }, (payload) => {
         setSeatBlocks((prev) => applySeatBlockRealtimeChange(prev, payload));
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "temporary_scanners" }, (payload) => {
+        setTemporaryScanners((prev) => applyScannerRealtimeChange(prev, payload));
       })
       .subscribe();
 
@@ -318,45 +350,22 @@ export default function AdminDashboard({ user }) {
     setShowSchedules((current) => current.map((item) => item.id === show.id ? data : item));
   };
 
-  const scanTicket = useCallback(async (rawCode = scanInput) => {
-    if (scanInFlight.current) return;
-    const raw = String(rawCode || "").trim();
-    let ticketToken = raw;
-    try {
-      if (raw.startsWith("http")) ticketToken = new URL(raw).pathname.split("/").filter(Boolean).at(-1);
-    } catch {
-      ticketToken = raw;
+  const handleValidTicketScan = useCallback((data) => {
+    if (data?.booking_id) {
+      setAllBookings((prev) =>
+        prev.map((row) =>
+          row.booking_id === data.booking_id && !row.scanned_at
+            ? { ...row, scanned_at: data.scanned_at || new Date().toISOString() }
+            : row
+        )
+      );
     }
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(ticketToken)) {
-      setScanResult({ status: "invalid" });
-      return;
-    }
-    scanInFlight.current = true;
-    setScanning(true);
-    setScanResult(null);
-    const { data, error } = await supabase.functions.invoke("scan-ticket", { body: { ticketToken } });
-    if (error) setScanResult({ status: "error", message: error.message });
-    else {
-      setScanResult(data);
-      if (data?.status === "valid" && data.booking_id) {
-        setAllBookings((prev) =>
-          prev.map((row) =>
-            row.booking_id === data.booking_id && !row.scanned_at
-              ? { ...row, scanned_at: data.scanned_at || new Date().toISOString() }
-              : row
-          )
-        );
-      }
-    }
-    setScanInput("");
-    setScanning(false);
-    scanInFlight.current = false;
-  }, [scanInput]);
+  }, []);
 
-  const handleScanDecode = useCallback((decodedText) => {
-    setScanInput(decodedText);
-    void scanTicket(decodedText);
-  }, [scanTicket]);
+  const activeTemporaryScannerCount = useMemo(
+    () => temporaryScanners.filter((item) => getScannerGrantStatus(item, scannerClockMs) === "active").length,
+    [temporaryScanners, scannerClockMs]
+  );
 
   const saveTicketPrice = async (event) => {
     event.preventDefault();
@@ -1108,8 +1117,88 @@ export default function AdminDashboard({ user }) {
     }
   };
 
-  // Dedicated Admin Login Screen
+  // Wait while verifying temporary scanner access for signed-in non-admin users.
+  if (user && !isAdmin && (!scannerAccess?.checked || scannerAccess?.userId !== user.id)) {
+    return <PageSkeleton />;
+  }
+
+  // Dedicated Ticket Scanner View for temporary super users (scan & validate only).
+  if (isTempScanner) {
+    const remainingText = scannerAccess.expiresAt
+      ? formatRemainingTime(scannerAccess.expiresAt, scannerClockMs)
+      : "";
+    const isExpiringSoon =
+      scannerAccess.expiresAt &&
+      new Date(scannerAccess.expiresAt).getTime() - scannerClockMs < 30 * 60_000;
+
+    return (
+      <div className="min-h-screen bg-[#09090b] px-3 py-4 text-white sm:px-6 sm:py-7">
+        <div className="mx-auto max-w-4xl space-y-5">
+          <div className="flex flex-col justify-between gap-4 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 sm:flex-row sm:items-center sm:p-6">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                  <QrCode className="h-3 w-3" />
+                  Temporary Scanner Access
+                </span>
+                {scannerAccess.label && (
+                  <span className="rounded-full border border-zinc-700 bg-zinc-950 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-200">
+                    {scannerAccess.label}
+                  </span>
+                )}
+              </div>
+              <h1 className="mt-2 text-2xl font-extrabold tracking-tight sm:text-3xl">
+                CinePass Ticket Scanner
+              </h1>
+              <p className="mt-1 text-xs text-zinc-400">
+                Signed in as {user.email} · Access is limited strictly to scanning and validating tickets.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => supabase.auth.signOut()}
+              className="inline-flex items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-semibold transition hover:bg-zinc-800 cursor-pointer"
+            >
+              <LogOut className="h-4 w-4 text-rose-500" />
+              Sign Out
+            </button>
+          </div>
+
+          {scannerAccess.expiresAt && (
+            <div
+              className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-3 text-xs ${
+                isExpiringSoon
+                  ? "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                  : "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+              }`}
+            >
+              <span className="inline-flex items-center gap-2 font-medium">
+                <Clock className="h-4 w-4 shrink-0" />
+                Active until <strong>{formatScheduleTime(scannerAccess.expiresAt, true)}</strong>
+                {remainingText ? ` · ${remainingText}` : ""}
+              </span>
+              <span className="text-[11px] opacity-80">
+                Automatically reverts to a normal user after expiry.
+              </span>
+            </div>
+          )}
+
+          <TicketScannerPanel
+            onAccessDenied={() => {
+              if (typeof onRefreshScannerAccess === "function") {
+                void onRefreshScannerAccess(true, true);
+              }
+            }}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  // Dedicated Admin Login / Restricted Screen
   if (!user || !isAdmin) {
+    const expiredNotice = Boolean(user && scannerAccess?.userId === user.id && scannerAccess?.expiredNotice);
     return (
       <div className="min-h-screen bg-zinc-950 text-white flex items-center justify-center px-4">
         <div className="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-md p-8 shadow-2xl">
@@ -1117,12 +1206,28 @@ export default function AdminDashboard({ user }) {
             <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-rose-600/15 border border-rose-500/30 text-rose-500 mb-3">
               <ShieldCheck className="w-6 h-6" />
             </div>
-            <h1 className="text-xl font-extrabold">Restricted area</h1>
+            <h1 className="text-xl font-extrabold">
+              {expiredNotice ? "Temporary scanner access ended" : "Restricted area"}
+            </h1>
             <p className="text-xs text-zinc-400 mt-1">
-              {user ? "This account is not authorized." : "Sign in with your authorized Google account."}
+              {expiredNotice
+                ? "Your temporary ticket-scanning window has expired or was revoked. Your account is now a normal user account again."
+                : user
+                  ? "This account is not authorized."
+                  : "Sign in with your authorized Google account."}
             </p>
           </div>
           {user && <p className="text-center text-xs text-zinc-500">Signed in as {user.email}</p>}
+          {expiredNotice && (
+            <div className="mt-5 flex justify-center gap-3 text-xs">
+              <Link to="/" className="rounded-lg border border-zinc-700 px-3.5 py-2 font-semibold text-zinc-200 hover:bg-zinc-800">
+                Home
+              </Link>
+              <Link to="/bookings" className="rounded-lg bg-[#ff1736] px-3.5 py-2 font-semibold text-white hover:bg-[#d90024]">
+                My Tickets
+              </Link>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -1200,7 +1305,7 @@ export default function AdminDashboard({ user }) {
           </div>
         </div>
 
-        <nav aria-label="Admin sections" className="grid grid-cols-2 gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-2 sm:grid-cols-3 lg:grid-cols-6 print:hidden">
+        <nav aria-label="Admin sections" className="grid grid-cols-2 gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-2 sm:grid-cols-3 lg:grid-cols-7 print:hidden">
           {[
             ["overview", "Overview", LayoutDashboard],
             ["bookings", "Bookings", Ticket],
@@ -1208,12 +1313,14 @@ export default function AdminDashboard({ user }) {
             ["operations", "Seat & payments", Lock],
             ["shows", "Shows", CalendarDays],
             ["scanner", "Ticket scanner", QrCode],
+            ["scanners", "Scanners", UserCheck],
           ].map(([key, label, Icon]) => (
-            <button key={key} type="button" onClick={() => { setActiveSection(key); if (key !== "scanner") setScannerOpen(false); }} aria-current={activeSection === key ? "page" : undefined} className={`flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition sm:text-sm ${activeSection === key ? "bg-[#ff1736] text-white shadow-lg shadow-red-950/30" : "text-zinc-400 hover:bg-zinc-800 hover:text-white"}`}>
+            <button key={key} type="button" onClick={() => setActiveSection(key)} aria-current={activeSection === key ? "page" : undefined} className={`flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition sm:text-sm ${activeSection === key ? "bg-[#ff1736] text-white shadow-lg shadow-red-950/30" : "text-zinc-400 hover:bg-zinc-800 hover:text-white"}`}>
               <Icon className="h-4 w-4 shrink-0" />
               <span>{label}</span>
               {key === "bookings" && <span className="rounded-full bg-black/20 px-2 py-0.5 text-[10px]">{totalSeatsSold}</span>}
               {key === "vips" && <span className="rounded-full bg-black/20 px-2 py-0.5 text-[10px]">{vipBlocks.length}</span>}
+              {key === "scanners" && activeTemporaryScannerCount > 0 && <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] text-emerald-300">{activeTemporaryScannerCount}</span>}
             </button>
           ))}
         </nav>
@@ -1476,18 +1583,29 @@ export default function AdminDashboard({ user }) {
 
         {activeSection === "overview" && <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-6">
           <div className="mb-4"><h2 className="text-base font-bold">Quick access</h2><p className="mt-1 text-xs text-zinc-500">Jump to the task you need.</p></div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {[
               ["bookings", "Manage bookings", "Search, review, resend or cancel tickets.", Ticket],
               ["vips", "VIP guest list", "Block free VIP seats, check in guests & print list.", Crown],
               ["operations", "Seat & payments", "Set ticket price, block seats or record cash.", Lock],
               ["shows", "Manage shows", "Add showtimes and booking windows.", CalendarDays],
               ["scanner", "Check in tickets", "Open the scanner when guests arrive.", QrCode],
-            ].map(([key, title, description, Icon]) => <button key={key} type="button" onClick={() => { setActiveSection(key); setScannerOpen(false); }} className="flex min-h-28 items-start gap-3 rounded-xl border border-zinc-800 bg-black/40 p-4 text-left transition hover:border-zinc-600 hover:bg-black/70">
+              ["scanners", "Temporary scanners", "Give time-limited scan-only access to volunteers.", UserCheck],
+            ].map(([key, title, description, Icon]) => <button key={key} type="button" onClick={() => setActiveSection(key)} className="flex min-h-28 items-start gap-3 rounded-xl border border-zinc-800 bg-black/40 p-4 text-left transition hover:border-zinc-600 hover:bg-black/70">
               <span className="rounded-lg border border-rose-500/20 bg-rose-500/10 p-2 text-[#ff5368]"><Icon className="h-4 w-4" /></span><span><strong className="block text-sm text-white">{title}</strong><span className="mt-1 block text-xs leading-5 text-zinc-500">{description}</span></span>
             </button>)}
           </div>
         </section>}
+
+        {activeSection === "scanners" && (
+          <Suspense fallback={<SkeletonBlock className="h-64 w-full rounded-2xl" />}>
+            <AdminScannersSection
+              user={user}
+              scanners={temporaryScanners}
+              onScannersChange={setTemporaryScanners}
+            />
+          </Suspense>
+        )}
 
         {activeSection === "vips" && (
           <Suspense fallback={<SkeletonBlock className="h-64 w-full rounded-2xl" />}>
@@ -1809,81 +1927,30 @@ export default function AdminDashboard({ user }) {
         </section>
         </>}
 
-        {activeSection === "scanner" && <>
-        <section className="grid min-w-0 gap-5 border border-zinc-800 bg-zinc-950 p-3 sm:p-5 lg:grid-cols-[minmax(0,1fr)_minmax(260px,360px)]">
-          <div>
-            <div className="mb-4 flex items-center gap-2">
-              <QrCode className="h-4 w-4 text-[#ff233d]" />
-              <div>
-                <h2 className="text-sm font-bold">Scan M-Ticket</h2>
-                <p className="mt-1 text-xs text-zinc-500">
-                  A valid ticket is marked scanned immediately. A second scan is rejected.{" "}
-                  <button type="button" onClick={() => { setActiveSection("vips"); setScannerOpen(false); }} className="font-semibold text-amber-300 hover:underline cursor-pointer">
-                    Checking in a VIP by name? Open VIP list →
-                  </button>
-                </p>
-              </div>
-            </div>
-            {!scannerOpen ? (
-              <button type="button" onClick={() => setScannerOpen(true)} className="flex min-h-36 w-full flex-col items-center justify-center gap-3 border border-dashed border-zinc-700 bg-black px-4 text-sm font-semibold text-zinc-300 transition hover:border-[#ff5368] hover:text-white">
-                <QrCode className="h-8 w-8 text-[#ff5368]" />Open camera scanner
-                <span className="text-xs font-normal text-zinc-500">Camera stays off until you open it.</span>
-              </button>
-            ) : <>
-              <Suspense fallback={<SkeletonBlock className="h-64 w-full max-w-sm rounded-xl" />}>
-                <TicketScanner onDecode={handleScanDecode} />
-              </Suspense>
-              <button type="button" onClick={() => setScannerOpen(false)} className="mt-2 text-xs font-semibold text-zinc-400 hover:text-white">Close camera</button>
-            </>}
-            <form onSubmit={(event) => { event.preventDefault(); void scanTicket(); }} className="mt-4 flex max-w-sm gap-2">
-              <input value={scanInput} onChange={(event) => setScanInput(event.target.value)} placeholder="Or enter ticket QR code" className="min-w-0 flex-1 border border-zinc-700 bg-black px-3 py-2 text-xs text-white outline-none focus:border-[#ff1736]" />
-              <button type="submit" disabled={scanning || !scanInput} className="bg-[#ff1736] px-4 py-2 text-xs font-bold text-white disabled:opacity-60">{scanning ? "Checking…" : "Check in"}</button>
-            </form>
-          </div>
-          <div aria-live="polite" className="flex min-h-40 items-center justify-center border border-zinc-800 bg-black p-5 text-center">
-            {!scanResult ? <p className="text-xs text-zinc-500">Scan a ticket QR to check entry status.</p> : scanResult.status === "valid" ? (
-              <div className="space-y-2 text-emerald-300">
-                <CheckCircle2 className="mx-auto h-8 w-8" />
-                <p className="text-sm font-extrabold">Valid · checked in</p>
-                <div className="inline-flex items-center rounded-full border border-emerald-400/40 bg-emerald-500/20 px-3 py-1 text-sm font-black text-emerald-200">
-                  {scanResult.member_count || 1} {(scanResult.member_count || 1) === 1 ? "Member" : "Members"}
-                </div>
-                {scanResult.customer_name && (
-                  <p className="text-xs font-bold text-white">Attendee: {scanResult.customer_name}</p>
-                )}
-                <p className="text-xs font-semibold text-emerald-200">
-                  Seats: {Array.isArray(scanResult.seats) ? scanResult.seats.join(", ") : scanResult.seat}
-                </p>
-                <p className="text-xs text-zinc-300">{scanResult.movie_title}</p>
-                <p className="text-xs text-zinc-400">{scanResult.theater_name} · {scanResult.show_date} · {scanResult.show_time}</p>
-                {scanResult.booking_id && (
-                  <p className="break-all font-mono text-[10px] text-zinc-400">Booking ID: {scanResult.booking_id}</p>
-                )}
-              </div>
-            ) : (
-              <div className="space-y-1.5 text-rose-300">
-                <XCircle className="mx-auto mb-1 h-8 w-8" />
-                <p className="text-sm font-extrabold">{scanResult.status === "already_scanned" ? "Already scanned" : scanResult.status === "not_confirmed" ? "Payment not confirmed" : scanResult.status === "invalid" ? "Invalid ticket" : "Scan failed"}</p>
-                {scanResult.status === "already_scanned" && scanResult.member_count && (
-                  <div className="space-y-1 text-xs text-zinc-300">
-                    <p className="font-bold text-rose-200">
-                      {scanResult.member_count} {scanResult.member_count === 1 ? "Member" : "Members"} · {scanResult.customer_name || "Guest"}
-                    </p>
-                    <p>Seats: {Array.isArray(scanResult.seats) ? scanResult.seats.join(", ") : scanResult.seat}</p>
-                    {scanResult.booking_id && (
-                      <p className="break-all font-mono text-[10px] text-zinc-400">Booking ID: {scanResult.booking_id}</p>
-                    )}
-                    {scanResult.scanned_at && (
-                      <p className="text-[11px] text-zinc-400">Checked in at {formatScheduleTime(scanResult.scanned_at, true)}</p>
-                    )}
-                  </div>
-                )}
-                {scanResult.message && <p className="mt-1 text-xs text-zinc-400">{scanResult.message}</p>}
-              </div>
-            )}
-          </div>
-        </section>
-        </>}
+        {activeSection === "scanner" && (
+          <TicketScannerPanel
+            onValidScan={handleValidTicketScan}
+            helperContent={
+              <>
+                <button
+                  type="button"
+                  onClick={() => setActiveSection("vips")}
+                  className="font-semibold text-amber-300 hover:underline cursor-pointer"
+                >
+                  Checking in a VIP by name? Open VIP list →
+                </button>
+                {" · "}
+                <button
+                  type="button"
+                  onClick={() => setActiveSection("scanners")}
+                  className="font-semibold text-emerald-300 hover:underline cursor-pointer"
+                >
+                  Manage temporary scanners →
+                </button>
+              </>
+            }
+          />
+        )}
 
         {activeSection === "operations" && <>
         <section className="border border-zinc-800 bg-zinc-950">

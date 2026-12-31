@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { Clapperboard, MapPin, Ticket, User, LogOut } from "lucide-react";
+import { Clapperboard, MapPin, Ticket, User, LogOut, QrCode } from "lucide-react";
 import { supabase } from "../supabaseClient";
 import AuthModal from "./Authmodal";
 
-export default function Navbar({ selectedCity, user }) {
+export default function Navbar({ selectedCity, user, scannerAccess }) {
   const [showAuthModal, setShowAuthModal] = useState(false);
   const location = useLocation();
 
@@ -16,6 +16,12 @@ export default function Navbar({ selectedCity, user }) {
     user?.user_metadata?.full_name || user?.email?.split("@")[0];
 
   const isActive = (path) => location.pathname === path;
+  const showTempScannerLink = Boolean(
+    user &&
+    user.app_metadata?.role !== "admin" &&
+    scannerAccess?.userId === user.id &&
+    scannerAccess?.isScanner
+  );
 
   return (
     <>
@@ -71,6 +77,19 @@ export default function Navbar({ selectedCity, user }) {
             >
               Contact
             </Link>
+            {showTempScannerLink && (
+              <Link
+                to="/admin"
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
+                  isActive("/admin")
+                    ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-200"
+                    : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+                }`}
+              >
+                <QrCode className="h-3.5 w-3.5" />
+                Scan Tickets
+              </Link>
+            )}
           </nav>
 
           {/* Right Controls */}
@@ -80,6 +99,16 @@ export default function Navbar({ selectedCity, user }) {
               <MapPin className="h-3.5 w-3.5 text-[#ff233d]" />
               <span>{selectedCity}</span>
             </div>
+
+            {showTempScannerLink && (
+              <Link
+                to="/admin"
+                className="flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-300 transition hover:bg-emerald-500/20 md:hidden"
+              >
+                <QrCode className="h-3.5 w-3.5" />
+                <span>Scan</span>
+              </Link>
+            )}
 
             {/* Mobile Tickets Button */}
             <Link

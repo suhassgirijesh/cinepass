@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "extra": {
+      "eas": {
+        "projectId": "1d3d6118-135c-4c43-b32d-fe1caff41de3"
+      }
+    },
+    "android": {
+      "package": "com.edith07.frontend"
+    }
+  }
+}
