@@ -4,12 +4,15 @@ import { useAuth } from "../../context/AuthContext";
 import { COLORS } from "../../theme";
 
 export default function TabsLayout() {
-  const { isAdmin } = useAuth();
+  const { canScan } = useAuth();
 
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
+        lazy: true,
+        freezeOnBlur: true,
+        animation: "none",
         tabBarStyle: {
           backgroundColor: COLORS.bgElevated,
           borderTopColor: COLORS.border,
@@ -41,7 +44,7 @@ export default function TabsLayout() {
         name="scanner"
         options={{
           title: "Scan",
-          href: isAdmin ? undefined : null,
+          href: canScan ? undefined : null,
           tabBarIcon: ({ color, size }) => <ScanLine size={size} color={color} />,
         }}
       />

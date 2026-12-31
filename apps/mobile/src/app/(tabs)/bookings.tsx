@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   AppState,
@@ -77,6 +77,109 @@ function groupTickets(rows: BookingRow[], fallbackName: string): GroupedTicket[]
     };
   });
 }
+
+const TicketCard = memo(function TicketCard({
+  ticket,
+  onExpand,
+}: {
+  ticket: GroupedTicket;
+  onExpand: (ticket: GroupedTicket) => void;
+}) {
+  const editorial = getMovieEditorial(ticket.movieTitle);
+  return (
+    <View style={styles.ticketCard}>
+      <View style={styles.ticketTopRow}>
+        {editorial.poster ? (
+          <Image
+            source={editorial.poster}
+            style={styles.thumb}
+            contentFit="cover"
+            cachePolicy="memory-disk"
+            allowDownscaling
+          />
+        ) : (
+          <View style={[styles.thumb, styles.thumbFallback]}>
+            <Text style={styles.thumbFallbackText}>{ticket.movieTitle}</Text>
+          </View>
+        )}
+
+        <View style={styles.ticketInfo}>
+          <Text style={styles.ticketStatus}>CONFIRMED M-TICKET</Text>
+          <Text style={styles.movieTitle}>{ticket.movieTitle}</Text>
+          <View style={styles.venueRow}>
+            <MapPin size={12} color={COLORS.primarySoft} />
+            <Text style={styles.venueText} numberOfLines={2}>
+              {ticket.theaterName}
+            </Text>
+          </View>
+          <Text style={styles.bookingIdText} numberOfLines={1}>
+            ID: {ticket.id}
+          </Text>
+        </View>
+      </View>
+
+      <View style={styles.metaGrid}>
+        <View style={styles.metaCell}>
+          <View style={styles.metaLabelRow}>
+            <Calendar size={11} color={COLORS.textDim} />
+            <Text style={styles.metaLabel}>Date</Text>
+          </View>
+          <Text style={styles.metaValue}>{ticket.date}</Text>
+        </View>
+        <View style={styles.metaCell}>
+          <View style={styles.metaLabelRow}>
+            <Clock size={11} color={COLORS.textDim} />
+            <Text style={styles.metaLabel}>Showtime</Text>
+          </View>
+          <Text style={styles.metaValue}>{ticket.time}</Text>
+        </View>
+        <View style={styles.metaCell}>
+          <Text style={styles.metaLabel}>Seats ({ticket.seats.length})</Text>
+          <Text style={styles.seatsValue}>
+            {ticket.seats.map((seat) => seat.label).join(", ")}
+          </Text>
+        </View>
+      </View>
+
+      <Pressable
+        disabled={!ticket.ticketToken}
+        onPress={() => ticket.ticketToken && onExpand(ticket)}
+        style={({ pressed }) => [styles.qrStrip, pressed && styles.pressed]}
+      >
+        {ticket.ticketToken ? (
+          <QRCode value={ticket.ticketToken} size={82} backgroundColor="#FFFFFF" color="#09090B" />
+        ) : (
+          <QrCode size={42} color="#18181B" />
+        )}
+        <View style={styles.qrDetails}>
+          <View style={styles.admitPill}>
+            <Text style={styles.admitPillText}>
+              ADMITS {ticket.seats.length} {ticket.seats.length === 1 ? "MEMBER" : "MEMBERS"}
+            </Text>
+          </View>
+          <Text style={styles.qrSeats}>
+            Seats: {ticket.seats.map((seat) => seat.label).join(", ")}
+          </Text>
+          <Text style={styles.qrNote}>
+            {ticket.allScanned
+              ? "Checked in · Already scanned"
+              : "Tap to expand & boost brightness"}
+          </Text>
+        </View>
+        {ticket.ticketToken ? <Maximize2 size={18} color="#52525B" /> : null}
+      </Pressable>
+
+      <View style={styles.ticketFooter}>
+        <Text style={styles.attendeeText} numberOfLines={1}>
+          Attendee: <Text style={styles.attendeeStrong}>{ticket.customerName}</Text>
+        </Text>
+        <Text style={styles.paidText}>
+          {ticket.paymentMethod === "cash" ? "Cash" : "Online"} · ₹{ticket.totalAmount}
+        </Text>
+      </View>
+    </View>
+  );
+});
 
 export default function MyBookingsScreen() {
   const { user, authReady, openAuthSheet, lastCheckoutEvent } = useAuth();
@@ -260,6 +363,10 @@ export default function MyBookingsScreen() {
     };
   }, [authReady, user, fetchTickets]);
 
+  const handleExpandTicket = useCallback((ticket: GroupedTicket) => {
+    setExpandedTicket(ticket);
+  }, []);
+
   const activeExpanded = expandedTicket
     ? tickets.find((item) => item.id === expandedTicket.id) || expandedTicket
     : null;
@@ -366,96 +473,9 @@ export default function MyBookingsScreen() {
           </View>
         ) : (
           <View style={styles.ticketList}>
-            {tickets.map((ticket) => {
-              const editorial = getMovieEditorial(ticket.movieTitle);
-              return (
-                <View key={ticket.id} style={styles.ticketCard}>
-                  <View style={styles.ticketTopRow}>
-                    {editorial.poster ? (
-                      <Image source={editorial.poster} style={styles.thumb} contentFit="cover" />
-                    ) : (
-                      <View style={[styles.thumb, styles.thumbFallback]}>
-                        <Text style={styles.thumbFallbackText}>{ticket.movieTitle}</Text>
-                      </View>
-                    )}
-
-                    <View style={styles.ticketInfo}>
-                      <Text style={styles.ticketStatus}>CONFIRMED M-TICKET</Text>
-                      <Text style={styles.movieTitle}>{ticket.movieTitle}</Text>
-                      <View style={styles.venueRow}>
-                        <MapPin size={12} color={COLORS.primarySoft} />
-                        <Text style={styles.venueText} numberOfLines={2}>
-                          {ticket.theaterName}
-                        </Text>
-                      </View>
-                      <Text style={styles.bookingIdText} numberOfLines={1}>
-                        ID: {ticket.id}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.metaGrid}>
-                    <View style={styles.metaCell}>
-                      <View style={styles.metaLabelRow}>
-                        <Calendar size={11} color={COLORS.textDim} />
-                        <Text style={styles.metaLabel}>Date</Text>
-                      </View>
-                      <Text style={styles.metaValue}>{ticket.date}</Text>
-                    </View>
-                    <View style={styles.metaCell}>
-                      <View style={styles.metaLabelRow}>
-                        <Clock size={11} color={COLORS.textDim} />
-                        <Text style={styles.metaLabel}>Showtime</Text>
-                      </View>
-                      <Text style={styles.metaValue}>{ticket.time}</Text>
-                    </View>
-                    <View style={styles.metaCell}>
-                      <Text style={styles.metaLabel}>Seats ({ticket.seats.length})</Text>
-                      <Text style={styles.seatsValue}>
-                        {ticket.seats.map((seat) => seat.label).join(", ")}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <Pressable
-                    disabled={!ticket.ticketToken}
-                    onPress={() => ticket.ticketToken && setExpandedTicket(ticket)}
-                    style={({ pressed }) => [styles.qrStrip, pressed && styles.pressed]}
-                  >
-                    {ticket.ticketToken ? (
-                      <QRCode value={ticket.ticketToken} size={82} backgroundColor="#FFFFFF" color="#09090B" />
-                    ) : (
-                      <QrCode size={42} color="#18181B" />
-                    )}
-                    <View style={styles.qrDetails}>
-                      <View style={styles.admitPill}>
-                        <Text style={styles.admitPillText}>
-                          ADMITS {ticket.seats.length} {ticket.seats.length === 1 ? "MEMBER" : "MEMBERS"}
-                        </Text>
-                      </View>
-                      <Text style={styles.qrSeats}>
-                        Seats: {ticket.seats.map((seat) => seat.label).join(", ")}
-                      </Text>
-                      <Text style={styles.qrNote}>
-                        {ticket.allScanned
-                          ? "Checked in · Already scanned"
-                          : "Tap to expand & boost brightness"}
-                      </Text>
-                    </View>
-                    {ticket.ticketToken ? <Maximize2 size={18} color="#52525B" /> : null}
-                  </Pressable>
-
-                  <View style={styles.ticketFooter}>
-                    <Text style={styles.attendeeText} numberOfLines={1}>
-                      Attendee: <Text style={styles.attendeeStrong}>{ticket.customerName}</Text>
-                    </Text>
-                    <Text style={styles.paidText}>
-                      {ticket.paymentMethod === "cash" ? "Cash" : "Online"} · ₹{ticket.totalAmount}
-                    </Text>
-                  </View>
-                </View>
-              );
-            })}
+            {tickets.map((ticket) => (
+              <TicketCard key={ticket.id} ticket={ticket} onExpand={handleExpandTicket} />
+            ))}
           </View>
         )}
       </ScrollView>

@@ -1,4 +1,13 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { AppState } from "react-native";
 import type { User } from "@supabase/supabase-js";
 import { isSupabaseConfigured, supabase } from "../lib/supabase";
@@ -12,10 +21,23 @@ interface CheckoutResolutionEvent {
   timestamp: number;
 }
 
+interface ScannerAccessRow {
+  is_admin?: boolean | null;
+  is_scanner?: boolean | null;
+  expires_at?: string | null;
+  label?: string | null;
+}
+
 interface AuthContextValue {
   user: User | null;
   authReady: boolean;
   isAdmin: boolean;
+  isScanner: boolean;
+  canScan: boolean;
+  scannerExpiresAt: string | null;
+  scannerLabel: string | null;
+  checkingScannerAccess: boolean;
+  refreshScannerAccess: () => Promise<boolean>;
   authSheetOpen: boolean;
   openAuthSheet: () => void;
   closeAuthSheet: () => void;
@@ -31,6 +53,62 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
   const [authSheetOpen, setAuthSheetOpen] = useState(false);
   const [lastCheckoutEvent, setLastCheckoutEvent] = useState<CheckoutResolutionEvent | null>(null);
+
+  const [isScanner, setIsScanner] = useState(false);
+  const [scannerExpiresAt, setScannerExpiresAt] = useState<string | null>(null);
+  const [scannerLabel, setScannerLabel] = useState<string | null>(null);
+  const [checkingScannerAccess, setCheckingScannerAccess] = useState(false);
+  const scannerCheckInFlightRef = useRef(false);
+
+  const isAdmin = user?.app_metadata?.role === "admin";
+  const canScan = isAdmin || isScanner;
+
+  const clearScannerState = useCallback(() => {
+    setIsScanner(false);
+    setScannerExpiresAt(null);
+    setScannerLabel(null);
+  }, []);
+
+  const refreshScannerAccess = useCallback(async (): Promise<boolean> => {
+    if (!isSupabaseConfigured || !user) {
+      clearScannerState();
+      return false;
+    }
+    if (isAdmin) {
+      setIsScanner(false);
+      setScannerExpiresAt(null);
+      setScannerLabel(null);
+      return true;
+    }
+    if (scannerCheckInFlightRef.current) return false;
+    scannerCheckInFlightRef.current = true;
+    setCheckingScannerAccess(true);
+
+    try {
+      const { data, error } = await supabase.rpc("get_my_scanner_access");
+      if (error || !data) {
+        return false;
+      }
+      const row: ScannerAccessRow | undefined = Array.isArray(data) ? data[0] : data;
+      const expiresAt = typeof row?.expires_at === "string" ? row.expires_at : null;
+      const notExpired = !expiresAt || new Date(expiresAt).getTime() > Date.now();
+      const granted = Boolean((row?.is_scanner || row?.is_admin) && notExpired);
+
+      if (granted && !row?.is_admin) {
+        setIsScanner(true);
+        setScannerExpiresAt(expiresAt);
+        setScannerLabel(typeof row?.label === "string" ? row.label : null);
+      } else {
+        clearScannerState();
+      }
+      return Boolean(row?.is_admin || granted);
+    } catch {
+      return false;
+    } finally {
+      setCheckingScannerAccess(false);
+      scannerCheckInFlightRef.current = false;
+    }
+  }, [user, isAdmin, clearScannerState]);
 
   useEffect(() => {
     configureGoogleSignIn();
@@ -53,6 +131,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     return () => subscription.unsubscribe();
   }, []);
+
+  // Check temporary scanner grant on login / user change and whenever app returns to foreground.
+  useEffect(() => {
+    if (!authReady) return undefined;
+    if (!user) {
+      clearScannerState();
+      return undefined;
+    }
+    void refreshScannerAccess();
+
+    const appStateSub = AppState.addEventListener("change", (state) => {
+      if (state === "active") {
+        void refreshScannerAccess();
+      }
+    });
+
+    return () => appStateSub.remove();
+  }, [authReady, user, refreshScannerAccess, clearScannerState]);
+
+  // Automatically revoke temp scanner UI right when expires_at passes.
+  useEffect(() => {
+    if (!isScanner || !scannerExpiresAt) return undefined;
+    const msLeft = new Date(scannerExpiresAt).getTime() - Date.now();
+    if (msLeft <= 0) {
+      clearScannerState();
+      return undefined;
+    }
+    const timeout = setTimeout(() => {
+      void refreshScannerAccess();
+    }, Math.min(msLeft + 500, 2_147_000_000));
+    return () => clearTimeout(timeout);
+  }, [isScanner, scannerExpiresAt, clearScannerState, refreshScannerAccess]);
 
   const reconcilePendingCheckout = useCallback(async () => {
     if (!isSupabaseConfigured || !user) return;
@@ -98,33 +208,56 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [authReady, user, reconcilePendingCheckout]);
 
+  const openAuthSheet = useCallback(() => setAuthSheetOpen(true), []);
+  const closeAuthSheet = useCallback(() => setAuthSheetOpen(false), []);
+
   const signOut = useCallback(async () => {
     const previousUserId = user?.id;
+    clearScannerState();
     await signOutEverywhere();
     if (previousUserId) {
       await clearCachedTickets(previousUserId);
     }
-  }, [user?.id]);
+  }, [user?.id, clearScannerState]);
 
-  const isAdmin = user?.app_metadata?.role === "admin";
-
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        authReady,
-        isAdmin,
-        authSheetOpen,
-        openAuthSheet: () => setAuthSheetOpen(true),
-        closeAuthSheet: () => setAuthSheetOpen(false),
-        signOut,
-        lastCheckoutEvent,
-        reconcilePendingCheckout,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      user,
+      authReady,
+      isAdmin,
+      isScanner,
+      canScan,
+      scannerExpiresAt,
+      scannerLabel,
+      checkingScannerAccess,
+      refreshScannerAccess,
+      authSheetOpen,
+      openAuthSheet,
+      closeAuthSheet,
+      signOut,
+      lastCheckoutEvent,
+      reconcilePendingCheckout,
+    }),
+    [
+      user,
+      authReady,
+      isAdmin,
+      isScanner,
+      canScan,
+      scannerExpiresAt,
+      scannerLabel,
+      checkingScannerAccess,
+      refreshScannerAccess,
+      authSheetOpen,
+      openAuthSheet,
+      closeAuthSheet,
+      signOut,
+      lastCheckoutEvent,
+      reconcilePendingCheckout,
+    ],
   );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth(): AuthContextValue {

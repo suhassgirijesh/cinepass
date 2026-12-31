@@ -8,9 +8,10 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { useFocusEffect } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
-import { CheckCircle2, ShieldCheck, XCircle } from "lucide-react-native";
+import { CheckCircle2, Clock, RefreshCw, ShieldCheck, XCircle } from "lucide-react-native";
 import { useAuth } from "../../context/AuthContext";
 import { supabase } from "../../lib/supabase";
 import { NativeTicketScanner } from "../../components/NativeTicketScanner";
@@ -21,12 +22,34 @@ import type { ScanResult } from "../../types";
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export default function ScannerScreen() {
-  const { user, isAdmin } = useAuth();
+  const {
+    user,
+    isAdmin,
+    isScanner,
+    canScan,
+    scannerExpiresAt,
+    scannerLabel,
+    checkingScannerAccess,
+    refreshScannerAccess,
+  } = useAuth();
   const [scanInput, setScanInput] = useState("");
   const [scanning, setScanning] = useState(false);
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [cameraPaused, setCameraPaused] = useState(false);
+  const [screenFocused, setScreenFocused] = useState(false);
   const inFlightRef = useRef(false);
+
+  // Stop the camera whenever the user leaves the Scan tab so Android doesn't drop frames
+  // across the rest of the app, and re-check temporary scanner permissions on focus.
+  useFocusEffect(
+    useCallback(() => {
+      setScreenFocused(true);
+      void refreshScannerAccess();
+      return () => {
+        setScreenFocused(false);
+      };
+    }, [refreshScannerAccess]),
+  );
 
   const runScan = useCallback(async (rawCode: string) => {
     if (inFlightRef.current) return;
@@ -56,7 +79,11 @@ export default function ScannerScreen() {
       });
       if (error) {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-        setScanResult({ status: "error", message: error.message });
+        const message = error.message || "Could not verify ticket.";
+        setScanResult({ status: "error", message });
+        if (/expired|required|403/i.test(message)) {
+          void refreshScannerAccess();
+        }
       } else {
         const result = data as ScanResult;
         setScanResult(result);
@@ -73,18 +100,34 @@ export default function ScannerScreen() {
       setScanning(false);
       inFlightRef.current = false;
     }
-  }, []);
+  }, [refreshScannerAccess]);
 
-  if (!user || !isAdmin) {
+  if (!user || !canScan) {
     return (
       <SafeAreaView style={styles.centerScreen}>
         <View style={styles.iconBox}>
           <ShieldCheck size={28} color={COLORS.primarySoft} />
         </View>
-        <Text style={styles.restrictedTitle}>Restricted area</Text>
+        <Text style={styles.restrictedTitle}>Scanner access required</Text>
         <Text style={styles.restrictedText}>
-          Sign in with an authorized admin account to scan M-Tickets.
+          Sign in with an admin account or a Google account with active temporary scanner permission.
         </Text>
+        {user ? (
+          <Pressable
+            disabled={checkingScannerAccess}
+            onPress={() => void refreshScannerAccess()}
+            style={styles.retryBtn}
+          >
+            {checkingScannerAccess ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <RefreshCw size={15} color="#FFFFFF" />
+            )}
+            <Text style={styles.retryBtnText}>
+              {checkingScannerAccess ? "Checking…" : "Check scanner access"}
+            </Text>
+          </Pressable>
+        ) : null}
       </SafeAreaView>
     );
   }
@@ -92,20 +135,41 @@ export default function ScannerScreen() {
   return (
     <SafeAreaView style={styles.safeArea} edges={["top"]}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Text style={styles.kicker}>ADMIN GATE ENTRY</Text>
+        <Text style={styles.kicker}>
+          {isAdmin ? "ADMIN GATE ENTRY" : "TEMPORARY GATE SCANNER"}
+        </Text>
         <Text style={styles.title}>Ticket Scanner</Text>
+
+        {!isAdmin && isScanner ? (
+          <View style={styles.tempBadge}>
+            <Clock size={14} color={COLORS.amber} />
+            <Text style={styles.tempBadgeText}>
+              {scannerLabel ? `${scannerLabel} · ` : ""}
+              {scannerExpiresAt
+                ? `Active until ${formatScheduleTime(scannerExpiresAt, true)}`
+                : "Temporary scanner access active"}
+            </Text>
+          </View>
+        ) : null}
+
         <Text style={styles.subtitle}>
           Point the back camera at the customer’s M-Ticket QR code. Each QR covers all seats in the booking and scans once.
         </Text>
 
         <View style={styles.scannerSection}>
-          <NativeTicketScanner
-            paused={cameraPaused || scanning}
-            onScan={(value) => {
-              setCameraPaused(true);
-              void runScan(value);
-            }}
-          />
+          {screenFocused ? (
+            <NativeTicketScanner
+              paused={cameraPaused || scanning}
+              onScan={(value) => {
+                setCameraPaused(true);
+                void runScan(value);
+              }}
+            />
+          ) : (
+            <View style={styles.pausedPlaceholder}>
+              <Text style={styles.pausedText}>Camera paused</Text>
+            </View>
+          )}
 
           <Pressable
             onPress={() => {
@@ -237,12 +301,29 @@ const styles = StyleSheet.create({
     color: COLORS.text,
     fontSize: 20,
     fontWeight: "800",
+    textAlign: "center",
   },
   restrictedText: {
     color: COLORS.textMuted,
     fontSize: 13,
     textAlign: "center",
-    maxWidth: 280,
+    maxWidth: 290,
+    lineHeight: 19,
+  },
+  retryBtn: {
+    marginTop: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 12,
+  },
+  retryBtnText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "700",
   },
   content: {
     padding: 20,
@@ -260,6 +341,23 @@ const styles = StyleSheet.create({
     fontSize: 28,
     fontWeight: "900",
   },
+  tempBadge: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: COLORS.amberBg,
+    borderWidth: 1,
+    borderColor: COLORS.amberBorder,
+  },
+  tempBadgeText: {
+    color: "#FDE68A",
+    fontSize: 12,
+    fontWeight: "600",
+  },
   subtitle: {
     color: COLORS.textMuted,
     fontSize: 13,
@@ -269,6 +367,21 @@ const styles = StyleSheet.create({
     gap: 12,
     alignItems: "center",
     marginTop: 6,
+  },
+  pausedPlaceholder: {
+    width: "100%",
+    aspectRatio: 1,
+    maxHeight: 360,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    backgroundColor: COLORS.surface,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  pausedText: {
+    color: COLORS.textDim,
+    fontSize: 13,
   },
   toggleBtn: {
     backgroundColor: COLORS.surface,

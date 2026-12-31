@@ -17,19 +17,33 @@ import {
   LogOut,
   Mail,
   Phone,
+  RefreshCw,
+  ScanLine,
   ShieldCheck,
   Trash2,
   User as UserIcon,
 } from "lucide-react-native";
+import { router } from "expo-router";
 import { useAuth } from "../../context/AuthContext";
 import { supabase } from "../../lib/supabase";
 import { clearCachedTickets } from "../../lib/ticketCache";
 import { clearPendingCheckout } from "../../lib/pendingCheckout";
+import { formatScheduleTime } from "../../lib/shared";
 import { STRIEVE_GRID_LOGO } from "../../data/movieEditorial";
 import { COLORS, SUPPORT_CONTACTS, SUPPORT_EMAIL, WEB_ORIGIN } from "../../theme";
 
 export default function AccountScreen() {
-  const { user, isAdmin, openAuthSheet, signOut } = useAuth();
+  const {
+    user,
+    isAdmin,
+    isScanner,
+    canScan,
+    scannerExpiresAt,
+    checkingScannerAccess,
+    refreshScannerAccess,
+    openAuthSheet,
+    signOut,
+  } = useAuth();
   const [deleting, setDeleting] = useState(false);
 
   const displayName =
@@ -95,9 +109,43 @@ export default function AccountScreen() {
                     <ShieldCheck size={12} color={COLORS.emerald} />
                     <Text style={styles.adminPillText}>Admin access</Text>
                   </View>
+                ) : isScanner ? (
+                  <View style={styles.scannerPill}>
+                    <ScanLine size={12} color={COLORS.amber} />
+                    <Text style={styles.scannerPillText}>
+                      {scannerExpiresAt
+                        ? `Scanner · until ${formatScheduleTime(scannerExpiresAt, true)}`
+                        : "Temporary scanner access"}
+                    </Text>
+                  </View>
                 ) : null}
               </View>
             </View>
+
+            {canScan ? (
+              <Pressable
+                onPress={() => router.push("/scanner")}
+                style={styles.rowBtn}
+              >
+                <ScanLine size={16} color={COLORS.emerald} />
+                <Text style={styles.rowBtnText}>Open Ticket Scanner</Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                disabled={checkingScannerAccess}
+                onPress={() => void refreshScannerAccess()}
+                style={styles.rowBtn}
+              >
+                {checkingScannerAccess ? (
+                  <ActivityIndicator size="small" color={COLORS.textSecondary} />
+                ) : (
+                  <RefreshCw size={16} color={COLORS.textSecondary} />
+                )}
+                <Text style={styles.rowBtnText}>
+                  {checkingScannerAccess ? "Checking scanner access…" : "Refresh Scanner Access"}
+                </Text>
+              </Pressable>
+            )}
 
             {isAdmin ? (
               <Pressable
@@ -193,7 +241,13 @@ export default function AccountScreen() {
 
         <View style={styles.brandFooter}>
           <Text style={styles.brandFooterLabel}>A STRIEVE GRID PRODUCT</Text>
-          <Image source={STRIEVE_GRID_LOGO} style={styles.logo} contentFit="contain" />
+          <Image
+            source={STRIEVE_GRID_LOGO}
+            style={styles.logo}
+            contentFit="contain"
+            cachePolicy="memory-disk"
+            allowDownscaling
+          />
           <Text style={styles.credit}>CREATED BY EDITH</Text>
         </View>
       </ScrollView>
@@ -275,6 +329,24 @@ const styles = StyleSheet.create({
   },
   adminPillText: {
     color: COLORS.emerald,
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  scannerPill: {
+    marginTop: 4,
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: COLORS.amberBg,
+    borderWidth: 1,
+    borderColor: COLORS.amberBorder,
+  },
+  scannerPillText: {
+    color: "#FDE68A",
     fontSize: 11,
     fontWeight: "700",
   },

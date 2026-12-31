@@ -1,7 +1,63 @@
+import { memo, useMemo } from "react";
 import * as Haptics from "expo-haptics";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SRV_SEAT_LAYOUT } from "../lib/shared";
 import { COLORS } from "../theme";
+
+interface SeatButtonProps {
+  seatId: string;
+  col: number;
+  isBooked: boolean;
+  isSelected: boolean;
+  disabled: boolean;
+  onToggleSeat: (seatId: string) => void;
+}
+
+// Memoized per-seat so tapping 1 seat only re-renders that seat instead of all 86.
+const SeatButton = memo(function SeatButton({
+  seatId,
+  col,
+  isBooked,
+  isSelected,
+  disabled,
+  onToggleSeat,
+}: SeatButtonProps) {
+  const isLocked = isBooked || disabled;
+
+  const handlePress = () => {
+    void Haptics.selectionAsync();
+    onToggleSeat(seatId);
+  };
+
+  return (
+    <Pressable
+      disabled={isLocked}
+      onPress={handlePress}
+      accessibilityRole="button"
+      accessibilityLabel={`Seat ${seatId}${isBooked ? ", unavailable" : isSelected ? ", selected" : ", available"}`}
+      accessibilityState={{ disabled: isLocked, selected: isSelected }}
+      style={[
+        styles.seat,
+        isBooked && styles.seatBooked,
+        !isBooked && disabled && styles.seatDisabled,
+        !isBooked && !disabled && !isSelected && styles.seatAvailable,
+        isSelected && styles.seatSelected,
+      ]}
+    >
+      <Text
+        style={[
+          styles.seatLabel,
+          isBooked && styles.seatLabelBooked,
+          !isBooked && disabled && styles.seatLabelBooked,
+          !isBooked && !disabled && !isSelected && styles.seatLabelAvailable,
+          isSelected && styles.seatLabelSelected,
+        ]}
+      >
+        {col}
+      </Text>
+    </Pressable>
+  );
+});
 
 interface SeatGridProps {
   bookedSeats: string[];
@@ -10,50 +66,27 @@ interface SeatGridProps {
   onToggleSeat: (seatId: string) => void;
 }
 
-export function SeatGrid({ bookedSeats, selectedSeats, disabled, onToggleSeat }: SeatGridProps) {
-  const bookedSet = new Set(bookedSeats);
-  const selectedSet = new Set(selectedSeats);
-
-  const handlePress = (seatId: string) => {
-    void Haptics.selectionAsync();
-    onToggleSeat(seatId);
-  };
+export const SeatGrid = memo(function SeatGrid({
+  bookedSeats,
+  selectedSeats,
+  disabled,
+  onToggleSeat,
+}: SeatGridProps) {
+  const bookedSet = useMemo(() => new Set(bookedSeats), [bookedSeats]);
+  const selectedSet = useMemo(() => new Set(selectedSeats), [selectedSeats]);
 
   const renderSeat = (row: string, col: number) => {
     const seatId = `${row}${col}`;
-    const isBooked = bookedSet.has(seatId);
-    const isSelected = selectedSet.has(seatId);
-    const isLocked = isBooked || disabled;
-
     return (
-      <Pressable
+      <SeatButton
         key={seatId}
-        disabled={isLocked}
-        onPress={() => handlePress(seatId)}
-        accessibilityRole="button"
-        accessibilityLabel={`Seat ${seatId}${isBooked ? ", unavailable" : isSelected ? ", selected" : ", available"}`}
-        accessibilityState={{ disabled: isLocked, selected: isSelected }}
-        style={({ pressed }) => [
-          styles.seat,
-          isBooked && styles.seatBooked,
-          !isBooked && disabled && styles.seatDisabled,
-          !isBooked && !disabled && !isSelected && styles.seatAvailable,
-          isSelected && styles.seatSelected,
-          pressed && !isLocked && styles.seatPressed,
-        ]}
-      >
-        <Text
-          style={[
-            styles.seatLabel,
-            isBooked && styles.seatLabelBooked,
-            !isBooked && disabled && styles.seatLabelBooked,
-            !isBooked && !disabled && !isSelected && styles.seatLabelAvailable,
-            isSelected && styles.seatLabelSelected,
-          ]}
-        >
-          {col}
-        </Text>
-      </Pressable>
+        seatId={seatId}
+        col={col}
+        isBooked={bookedSet.has(seatId)}
+        isSelected={selectedSet.has(seatId)}
+        disabled={disabled}
+        onToggleSeat={onToggleSeat}
+      />
     );
   };
 
@@ -110,7 +143,7 @@ export function SeatGrid({ bookedSeats, selectedSeats, disabled, onToggleSeat }:
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   wrapper: {
@@ -202,9 +235,6 @@ const styles = StyleSheet.create({
   },
   seatDisabled: {
     backgroundColor: "#18181B",
-  },
-  seatPressed: {
-    transform: [{ scale: 0.92 }],
   },
   seatLabel: {
     fontSize: 11,

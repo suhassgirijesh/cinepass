@@ -38,16 +38,25 @@ Deno.serve(async (req: Request) => {
     });
     const { data: { user }, error: authError } = await authClient.auth.getUser(accessToken);
     if (authError || !user) return json({ error: "Unauthorized" }, 401);
-    if (user.app_metadata?.role !== "admin") return json({ error: "Admin access required" }, 403);
+
+    const adminClient = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+
+    const isAdmin = user.app_metadata?.role === "admin";
+    if (!isAdmin) {
+      const { data: canScan, error: accessError } = await adminClient.rpc("can_scan_cinepass_tickets", {
+        p_user_id: user.id,
+      });
+      if (accessError) throw accessError;
+      if (!canScan) return json({ error: "Scanner access required or expired" }, 403);
+    }
 
     const { ticketToken } = await readJsonBody(req, 2 * 1024);
     if (typeof ticketToken !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(ticketToken)) {
       return json({ error: "Invalid ticket code" }, 400);
     }
 
-    const adminClient = createClient(supabaseUrl, serviceRoleKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
     const { data, error } = await adminClient.rpc("scan_cinepass_ticket", {
       p_ticket_token: ticketToken,
       p_scanned_by: user.id,

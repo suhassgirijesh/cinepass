@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -43,7 +43,11 @@ export default function SeatSelectionScreen() {
   const dateLabel = formatShowDateLong(date) || date;
 
   const [selectedSeats, setSelectedSeats] = useState<string[]>([]);
+  const selectedSeatsRef = useRef<string[]>([]);
+  selectedSeatsRef.current = selectedSeats;
   const [bookedSeats, setBookedSeats] = useState<string[]>([]);
+  const bookedSeatsRef = useRef<string[]>([]);
+  bookedSeatsRef.current = bookedSeats;
   const [availabilityStatus, setAvailabilityStatus] = useState<"loading" | "ready" | "error">("loading");
   const [pricePaise, setPricePaise] = useState(0);
   const [customerName, setCustomerName] = useState(
@@ -96,13 +100,19 @@ export default function SeatSelectionScreen() {
       )
       .subscribe();
 
-    const clock = setInterval(() => setClockNow(Date.now()), 15000);
     return () => {
       active = false;
-      clearInterval(clock);
       void supabase.removeChannel(channel);
     };
   }, [showId]);
+
+  const activeOpensAt = currentShow?.booking_opens_at || params.bookingOpensAt || "";
+  const activeClosesAt = currentShow?.booking_closes_at || params.bookingClosesAt || "";
+  useEffect(() => {
+    if (!activeOpensAt && !activeClosesAt) return undefined;
+    const clock = setInterval(() => setClockNow(Date.now()), 15000);
+    return () => clearInterval(clock);
+  }, [activeOpensAt, activeClosesAt]);
 
   useEffect(() => {
     let active = true;
@@ -210,16 +220,22 @@ export default function SeatSelectionScreen() {
   const baseAmount = Number((selectedSeats.length * effectivePrice).toFixed(2));
   const availableCount = Math.max(0, TOTAL_AUDITORIUM_SEATS - bookedSeats.length);
 
-  const toggleSeat = (seatId: string) => {
-    if (!canSelectSeats || bookedSeats.includes(seatId)) return;
-    if (!selectedSeats.includes(seatId) && selectedSeats.length >= 10) {
-      Alert.alert("Limit reached", "You can book up to 10 seats per checkout.");
-      return;
-    }
-    setSelectedSeats((prev) =>
-      prev.includes(seatId) ? prev.filter((item) => item !== seatId) : [...prev, seatId],
-    );
-  };
+  const toggleSeat = useCallback(
+    (seatId: string) => {
+      if (!canSelectSeats || bookedSeatsRef.current.includes(seatId)) return;
+      const current = selectedSeatsRef.current;
+      if (current.includes(seatId)) {
+        setSelectedSeats((prev) => prev.filter((item) => item !== seatId));
+        return;
+      }
+      if (current.length >= 10) {
+        Alert.alert("Limit reached", "You can book up to 10 seats per checkout.");
+        return;
+      }
+      setSelectedSeats((prev) => (prev.includes(seatId) ? prev : [...prev, seatId]));
+    },
+    [canSelectSeats],
+  );
 
   const handleProceed = () => {
     if (!canBook) {

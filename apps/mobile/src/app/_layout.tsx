@@ -3,6 +3,7 @@ import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AuthProvider } from "../context/AuthContext";
 import { AuthSheet } from "../components/AuthSheet";
+import { CinePassSplashOverlay } from "../components/CinePassSplashOverlay";
 import { COLORS } from "../theme";
 
 export default function RootLayout() {
@@ -36,6 +37,7 @@ export default function RootLayout() {
           />
         </Stack>
         <AuthSheet />
+        <CinePassSplashOverlay />
       </AuthProvider>
     </SafeAreaProvider>
   );

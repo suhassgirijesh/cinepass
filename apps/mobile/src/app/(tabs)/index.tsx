@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   AppState,
   Dimensions,
   FlatList,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -13,7 +14,7 @@ import {
 } from "react-native";
 import { router } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Image } from "expo-image";
+import { Image, type ImageProps } from "expo-image";
 import {
   ArrowUpRight,
   CalendarDays,
@@ -32,13 +33,92 @@ import type { ShowRow } from "../../types";
 const SCREEN_WIDTH = Dimensions.get("window").width;
 const POSTER_CARD_WIDTH = Math.min(SCREEN_WIDTH - 64, 260);
 const POSTER_CARD_HEIGHT = Math.round(POSTER_CARD_WIDTH * 1.48);
+const POSTER_GAP = 14;
+const POSTER_STRIDE = POSTER_CARD_WIDTH + POSTER_GAP;
+
+type PosterSource = NonNullable<ImageProps["source"]>;
+
+const PosterCarousel = memo(function PosterCarousel({
+  movieId,
+  posters,
+  onOpenMovie,
+}: {
+  movieId: string;
+  posters: PosterSource[];
+  onOpenMovie: () => void;
+}) {
+  const [activePoster, setActivePoster] = useState(0);
+
+  const renderPoster = useCallback(
+    ({ item, index }: { item: PosterSource; index: number }) => (
+      <Pressable onPress={onOpenMovie} style={styles.posterCard}>
+        <Image
+          source={item}
+          style={styles.posterImage}
+          contentFit="cover"
+          cachePolicy="memory-disk"
+          allowDownscaling
+          priority={index < 2 ? "high" : "low"}
+          recyclingKey={`${movieId}-${index}`}
+        />
+      </Pressable>
+    ),
+    [movieId, onOpenMovie],
+  );
+
+  const keyExtractor = useCallback(
+    (_item: PosterSource, index: number) => `${movieId}-poster-${index}`,
+    [movieId],
+  );
+
+  const getItemLayout = useCallback(
+    (_data: ArrayLike<PosterSource> | null | undefined, index: number) => ({
+      length: POSTER_STRIDE,
+      offset: POSTER_STRIDE * index,
+      index,
+    }),
+    [],
+  );
+
+  return (
+    <View style={styles.gallerySection}>
+      <View style={styles.galleryHeader}>
+        <Text style={styles.sectionKickerMuted}>POSTERS FROM THE FILM</Text>
+        <Text style={styles.counterText}>
+          <Text style={styles.counterAccent}>{String(activePoster + 1).padStart(2, "0")}</Text>
+          {" / "}
+          {String(posters.length).padStart(2, "0")}
+        </Text>
+      </View>
+
+      <FlatList
+        data={posters}
+        keyExtractor={keyExtractor}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        snapToInterval={POSTER_STRIDE}
+        decelerationRate="fast"
+        initialNumToRender={3}
+        maxToRenderPerBatch={2}
+        windowSize={5}
+        removeClippedSubviews={Platform.OS === "android"}
+        getItemLayout={getItemLayout}
+        contentContainerStyle={styles.posterListContent}
+        onMomentumScrollEnd={(event) => {
+          const nextIdx = Math.round(event.nativeEvent.contentOffset.x / POSTER_STRIDE);
+          setActivePoster(Math.max(0, Math.min(posters.length - 1, nextIdx)));
+        }}
+        renderItem={renderPoster}
+      />
+    </View>
+  );
+});
 
 export default function HomeScreen() {
   const { user, openAuthSheet } = useAuth();
   const [showSchedule, setShowSchedule] = useState<Pick<ShowRow, "movie_title" | "theater_name" | "show_date" | "show_time">[]>([]);
   const [scheduleLoaded, setScheduleLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [activePoster, setActivePoster] = useState(0);
   const [loadError, setLoadError] = useState("");
   const lastFetchedRef = useRef(0);
 
@@ -122,10 +202,16 @@ export default function HomeScreen() {
     [featuredShows, theaterName, firstShow?.show_date],
   );
 
-  const onRefresh = () => {
+  const onRefresh = useCallback(() => {
     setRefreshing(true);
     void fetchSchedule(true);
-  };
+  }, [fetchSchedule]);
+
+  const openFeaturedMovie = useCallback(() => {
+    if (featuredMovie?.id) {
+      router.push(`/movie/${featuredMovie.id}`);
+    }
+  }, [featuredMovie?.id]);
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top"]}>
@@ -181,40 +267,11 @@ export default function HomeScreen() {
         ) : (
           <>
             {posters.length > 0 ? (
-              <View style={styles.gallerySection}>
-                <View style={styles.galleryHeader}>
-                  <Text style={styles.sectionKickerMuted}>POSTERS FROM THE FILM</Text>
-                  <Text style={styles.counterText}>
-                    <Text style={styles.counterAccent}>{String(activePoster + 1).padStart(2, "0")}</Text>
-                    {" / "}
-                    {String(posters.length).padStart(2, "0")}
-                  </Text>
-                </View>
-
-                <FlatList
-                  data={posters}
-                  keyExtractor={(_item, index) => `${featuredMovie.id}-poster-${index}`}
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  snapToInterval={POSTER_CARD_WIDTH + 14}
-                  decelerationRate="fast"
-                  contentContainerStyle={styles.posterListContent}
-                  onMomentumScrollEnd={(event) => {
-                    const nextIdx = Math.round(
-                      event.nativeEvent.contentOffset.x / (POSTER_CARD_WIDTH + 14),
-                    );
-                    setActivePoster(Math.max(0, Math.min(posters.length - 1, nextIdx)));
-                  }}
-                  renderItem={({ item }) => (
-                    <Pressable
-                      onPress={() => router.push(`/movie/${featuredMovie.id}`)}
-                      style={styles.posterCard}
-                    >
-                      <Image source={item} style={styles.posterImage} contentFit="cover" />
-                    </Pressable>
-                  )}
-                />
-              </View>
+              <PosterCarousel
+                movieId={featuredMovie.id}
+                posters={posters}
+                onOpenMovie={openFeaturedMovie}
+              />
             ) : null}
 
             <View style={styles.heroContent}>
@@ -287,7 +344,13 @@ export default function HomeScreen() {
                   >
                     <View style={styles.moviePosterWrap}>
                       {movie.poster ? (
-                        <Image source={movie.poster} style={styles.moviePoster} contentFit="cover" />
+                        <Image
+                          source={movie.poster}
+                          style={styles.moviePoster}
+                          contentFit="cover"
+                          cachePolicy="memory-disk"
+                          allowDownscaling
+                        />
                       ) : (
                         <View style={styles.moviePosterFallback}>
                           <Text style={styles.moviePosterFallbackText}>{movie.title}</Text>

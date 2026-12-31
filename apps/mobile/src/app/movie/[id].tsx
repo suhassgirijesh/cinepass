@@ -81,14 +81,22 @@ export default function MovieDetailsScreen() {
     };
     void fetchPrice();
 
-    const clock = setInterval(() => setClockNow(Date.now()), 15000);
     return () => {
       active = false;
-      clearInterval(clock);
       void supabase.removeChannel(channel);
       void supabase.removeChannel(priceChannel);
     };
   }, [movieTitle]);
+
+  // Only tick clockNow when at least one show has a booking open/close window.
+  useEffect(() => {
+    const hasWindow = showSchedule.some(
+      (show) => Boolean(show.booking_opens_at || show.booking_closes_at),
+    );
+    if (!hasWindow) return undefined;
+    const clock = setInterval(() => setClockNow(Date.now()), 15000);
+    return () => clearInterval(clock);
+  }, [showSchedule]);
 
   const showDates = useMemo(
     () => [...new Set(showSchedule.map((show) => show.show_date))].sort(),
@@ -173,13 +181,27 @@ export default function MovieDetailsScreen() {
       <Stack.Screen options={{ title: movieTitle || "Movie" }} />
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
         {editorial.banner ? (
-          <Image source={editorial.banner} style={styles.banner} contentFit="cover" />
+          <Image
+            source={editorial.banner}
+            style={styles.banner}
+            contentFit="cover"
+            cachePolicy="memory-disk"
+            allowDownscaling
+            priority="high"
+          />
         ) : null}
 
         <View style={styles.heroBody}>
           <View style={styles.heroTopRow}>
             {editorial.poster ? (
-              <Image source={editorial.poster} style={styles.poster} contentFit="cover" />
+              <Image
+                source={editorial.poster}
+                style={styles.poster}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                allowDownscaling
+                priority="high"
+              />
             ) : null}
 
             <View style={styles.heroMetaCol}>
@@ -337,7 +359,13 @@ export default function MovieDetailsScreen() {
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.peopleRow}>
               {editorial.cast.map((person, index) => (
                 <View key={`${person.name}-${index}`} style={styles.personCard}>
-                  <Image source={person.image} style={styles.avatar} contentFit="cover" />
+                  <Image
+                    source={person.image}
+                    style={styles.avatar}
+                    contentFit="cover"
+                    cachePolicy="memory-disk"
+                    allowDownscaling
+                  />
                   <Text style={styles.personName} numberOfLines={1}>
                     {person.name}
                   </Text>
@@ -354,7 +382,13 @@ export default function MovieDetailsScreen() {
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.peopleRow}>
               {editorial.crew.map((member, index) => (
                 <View key={`${member.name}-${index}`} style={styles.personCard}>
-                  <Image source={member.image} style={styles.avatar} contentFit="cover" />
+                  <Image
+                    source={member.image}
+                    style={styles.avatar}
+                    contentFit="cover"
+                    cachePolicy="memory-disk"
+                    allowDownscaling
+                  />
                   <Text style={styles.personName} numberOfLines={1}>
                     {member.name}
                   </Text>
