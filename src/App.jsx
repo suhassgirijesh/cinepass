@@ -31,6 +31,8 @@ const SeatSelection = lazyRoute(() => import("./pages/SeatSelection"));
 const MyBookings = lazyRoute(() => import("./pages/MyBookings"));
 const AdminDashboard = lazyRoute(() => import("./pages/AdminDashboard"));
 const Contact = lazyRoute(() => import("./pages/Contact"));
+const Privacy = lazyRoute(() => import("./pages/Privacy"));
+const Terms = lazyRoute(() => import("./pages/Terms"));
 
 function RouteScrollManager() {
   const location = useLocation();
@@ -326,11 +328,17 @@ export default function App() {
             }
           />
           <Route path="/contact" element={<Contact />} />
+          <Route path="/privacy" element={<Privacy />} />
+          <Route path="/terms" element={<Terms />} />
         </Routes>
       </Suspense>
       <footer className="border-t border-white/5 px-5 py-7 text-center print:hidden">
         <div className="mx-auto flex max-w-7xl flex-col items-center gap-3.5">
-          <Link to="/contact" className="text-xs text-zinc-400 transition hover:text-[#ff5368]">Contact us</Link>
+          <div className="flex flex-wrap items-center justify-center gap-5 text-xs text-zinc-400">
+            <Link to="/contact" className="transition hover:text-[#ff5368]">Contact us</Link>
+            <Link to="/privacy" className="transition hover:text-[#ff5368]">Privacy Policy</Link>
+            <Link to="/terms" className="transition hover:text-[#ff5368]">Terms &amp; Conditions</Link>
+          </div>
           <StrieveGridBadge compact />
           <div className="text-[10px] tracking-[0.2em] text-zinc-500">CREATED BY EDITH</div>
         </div>
