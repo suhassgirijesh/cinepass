@@ -9,10 +9,11 @@ import {
   View,
 } from "react-native";
 import * as AppleAuthentication from "expo-apple-authentication";
+import * as WebBrowser from "expo-web-browser";
 import { Clapperboard, X } from "lucide-react-native";
 import { useAuth } from "../context/AuthContext";
 import { signInWithApple, signInWithGoogle } from "../lib/auth";
-import { COLORS } from "../theme";
+import { COLORS, WEB_ORIGIN } from "../theme";
 
 export function AuthSheet() {
   const { authSheetOpen, closeAuthSheet } = useAuth();
@@ -106,7 +107,21 @@ export function AuthSheet() {
           </View>
 
           <Text style={styles.footer}>
-            By continuing, you agree to the CinePass booking terms and privacy policy.
+            By continuing, you agree to the CinePass{" "}
+            <Text
+              style={styles.footerLink}
+              onPress={() => void WebBrowser.openBrowserAsync(`${WEB_ORIGIN}/terms`)}
+            >
+              Terms &amp; Conditions
+            </Text>{" "}
+            and{" "}
+            <Text
+              style={styles.footerLink}
+              onPress={() => void WebBrowser.openBrowserAsync(`${WEB_ORIGIN}/privacy`)}
+            >
+              Privacy Policy
+            </Text>
+            .
           </Text>
         </Pressable>
       </Pressable>
@@ -230,5 +245,9 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     textAlign: "center",
     marginTop: 22,
+  },
+  footerLink: {
+    color: COLORS.textSecondary,
+    textDecorationLine: "underline",
   },
 });

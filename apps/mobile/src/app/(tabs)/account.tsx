@@ -169,6 +169,28 @@ export default function AccountScreen() {
           ))}
         </View>
 
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Legal</Text>
+          <Pressable
+            onPress={() => void WebBrowser.openBrowserAsync(`${WEB_ORIGIN}/privacy`)}
+            style={styles.contactCard}
+          >
+            <ExternalLink size={16} color={COLORS.textSecondary} />
+            <View style={styles.contactInfo}>
+              <Text style={styles.contactValue}>Privacy Policy</Text>
+            </View>
+          </Pressable>
+          <Pressable
+            onPress={() => void WebBrowser.openBrowserAsync(`${WEB_ORIGIN}/terms`)}
+            style={styles.contactCard}
+          >
+            <ExternalLink size={16} color={COLORS.textSecondary} />
+            <View style={styles.contactInfo}>
+              <Text style={styles.contactValue}>Terms &amp; Conditions</Text>
+            </View>
+          </Pressable>
+        </View>
+
         <View style={styles.brandFooter}>
           <Text style={styles.brandFooterLabel}>A STRIEVE GRID PRODUCT</Text>
           <Image source={STRIEVE_GRID_LOGO} style={styles.logo} contentFit="contain" />

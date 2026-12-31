@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { X } from "lucide-react";
 import { supabase } from "../supabaseClient";
 
@@ -79,13 +80,21 @@ export default function AuthModal({ isOpen, onClose }) {
         {/* Footer Terms */}
         <p className="text-center text-[11px] text-zinc-500 mt-10 leading-relaxed">
           By continuing, you agree to our{" "}
-          <span className="underline cursor-pointer hover:text-zinc-300">
+          <Link
+            to="/terms"
+            onClick={resetAndClose}
+            className="underline hover:text-zinc-300"
+          >
             Terms &amp; Conditions
-          </span>{" "}
+          </Link>{" "}
           and{" "}
-          <span className="underline cursor-pointer hover:text-zinc-300">
+          <Link
+            to="/privacy"
+            onClick={resetAndClose}
+            className="underline hover:text-zinc-300"
+          >
             Privacy Policy
-          </span>
+          </Link>
         </p>
       </div>
     </div>
