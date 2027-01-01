@@ -165,6 +165,38 @@ async function sendBookingConfirmation(rows: any[], bookingId: string) {
       console.error("Verified payment could not confirm booking", JSON.stringify({ bookingId, code: confirmError.code, message: confirmError.message }));
       return json({ error: "Payment was verified, but ticket confirmation needs attention." }, 409);
     }
+
+    // Best-effort capture of exact Razorpay commission (never blocks confirmation).
+    try {
+      let feeSource = payment;
+      if (typeof feeSource?.fee !== "number") {
+        const feeResponse = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`, {
+          headers: { Authorization: `Basic ${btoa(`${razorpayKeyId}:${razorpayKeySecret}`)}` },
+        });
+        if (feeResponse.ok) feeSource = await feeResponse.json();
+        else await feeResponse.body?.cancel();
+      }
+      if (typeof feeSource?.fee === "number" && Number.isFinite(feeSource.fee)) {
+        const feePaise = Math.max(0, Math.round(feeSource.fee));
+        const taxPaise = typeof feeSource?.tax === "number" && Number.isFinite(feeSource.tax)
+          ? Math.max(0, Math.round(feeSource.tax))
+          : 0;
+        const { error: feeError } = await admin.from("payment_fees").upsert({
+          payment_id: paymentId,
+          booking_id: bookingId,
+          amount_paise: expectedAmount,
+          fee_paise: feePaise,
+          tax_paise: taxPaise,
+          net_paise: Math.max(0, expectedAmount - feePaise),
+          method: typeof feeSource?.method === "string" ? feeSource.method.slice(0, 40) : null,
+          fetched_at: new Date().toISOString(),
+        }, { onConflict: "payment_id" });
+        if (feeError) console.error("Could not save payment fee during verification", { bookingId, error: feeError.message });
+      }
+    } catch (feeErr) {
+      console.error("Payment fee capture failed during verification", { bookingId, error: String(feeErr) });
+    }
+
     try { await sendBookingConfirmation(rows, bookingId); }
     catch (emailError) { console.error("Booking email delivery failed; a later verification can retry", emailError); }
     return json({ status: "confirmed" });

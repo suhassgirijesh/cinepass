@@ -255,6 +255,31 @@ Deno.serve(async (req: Request) => {
       p_amount: payment.amount,
     });
     if (error) throw error;
+
+    // Best-effort capture of exact Razorpay commission (never blocks webhook success).
+    if (typeof payment.fee === "number" && Number.isFinite(payment.fee)) {
+      try {
+        const amountPaise = Math.max(0, Math.round(Number(payment.amount || 0)));
+        const feePaise = Math.max(0, Math.round(payment.fee));
+        const taxPaise = typeof payment.tax === "number" && Number.isFinite(payment.tax)
+          ? Math.max(0, Math.round(payment.tax))
+          : 0;
+        const { error: feeError } = await supabaseAdmin.from("payment_fees").upsert({
+          payment_id: String(payment.id),
+          booking_id: String(order.booking_id),
+          amount_paise: amountPaise,
+          fee_paise: feePaise,
+          tax_paise: taxPaise,
+          net_paise: Math.max(0, amountPaise - feePaise),
+          method: typeof payment.method === "string" ? payment.method.slice(0, 40) : null,
+          fetched_at: new Date().toISOString(),
+        }, { onConflict: "payment_id" });
+        if (feeError) console.error("Could not save payment fee from webhook", { bookingId: order.booking_id, error: feeError.message });
+      } catch (feeErr) {
+        console.error("Payment fee capture failed in webhook", { bookingId: order.booking_id, error: String(feeErr) });
+      }
+    }
+
     await sendBookingConfirmation(supabaseAdmin, order.booking_id);
     return Response.json({ received: true });
   } catch (error) {

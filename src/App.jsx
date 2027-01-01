@@ -33,6 +33,7 @@ const AdminDashboard = lazyRoute(() => import("./pages/AdminDashboard"));
 const Contact = lazyRoute(() => import("./pages/Contact"));
 const Privacy = lazyRoute(() => import("./pages/Privacy"));
 const Terms = lazyRoute(() => import("./pages/Terms"));
+const Feedback = lazyRoute(() => import("./pages/Feedback"));
 
 function RouteScrollManager() {
   const location = useLocation();
@@ -66,6 +67,8 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [user, setUser] = useState(null);
   const [authReady, setAuthReady] = useState(false);
+  const location = useLocation();
+  const isIsolatedFeedbackPage = location.pathname === "/feedback";
   const [scannerAccess, setScannerAccess] = useState({
     checked: false,
     userId: null,
@@ -293,14 +296,16 @@ export default function App() {
     <AppErrorBoundary>
     <div className="min-h-screen bg-[#0B0B0D] text-white selection:bg-[#DC1C24] selection:text-white">
       <RouteScrollManager />
-      <Navbar
-        selectedCity={selectedCity}
-        setSelectedCity={setSelectedCity}
-        searchQuery={searchQuery}
-        setSearchQuery={setSearchQuery}
-        user={user}
-        scannerAccess={scannerAccess}
-      />
+      {!isIsolatedFeedbackPage && (
+        <Navbar
+          selectedCity={selectedCity}
+          setSelectedCity={setSelectedCity}
+          searchQuery={searchQuery}
+          setSearchQuery={setSearchQuery}
+          user={user}
+          scannerAccess={scannerAccess}
+        />
+      )}
       <Suspense fallback={<PageSkeleton />}>
         <Routes>
           <Route
@@ -330,19 +335,23 @@ export default function App() {
           <Route path="/contact" element={<Contact />} />
           <Route path="/privacy" element={<Privacy />} />
           <Route path="/terms" element={<Terms />} />
+          <Route path="/feedback" element={<Feedback user={user} />} />
         </Routes>
       </Suspense>
-      <footer className="border-t border-white/5 px-5 py-7 text-center print:hidden">
-        <div className="mx-auto flex max-w-7xl flex-col items-center gap-3.5">
-          <div className="flex flex-wrap items-center justify-center gap-5 text-xs text-zinc-400">
-            <Link to="/contact" className="transition hover:text-[#ff5368]">Contact us</Link>
-            <Link to="/privacy" className="transition hover:text-[#ff5368]">Privacy Policy</Link>
-            <Link to="/terms" className="transition hover:text-[#ff5368]">Terms &amp; Conditions</Link>
+      {!isIsolatedFeedbackPage && (
+        <footer className="border-t border-white/5 px-5 py-7 text-center print:hidden">
+          <div className="mx-auto flex max-w-7xl flex-col items-center gap-3.5">
+            <div className="flex flex-wrap items-center justify-center gap-5 text-xs text-zinc-400">
+              <Link to="/contact" className="transition hover:text-[#ff5368]">Contact us</Link>
+              <Link to="/feedback" className="transition hover:text-[#ff5368]">Feedback</Link>
+              <Link to="/privacy" className="transition hover:text-[#ff5368]">Privacy Policy</Link>
+              <Link to="/terms" className="transition hover:text-[#ff5368]">Terms &amp; Conditions</Link>
+            </div>
+            <StrieveGridBadge compact />
+            <div className="text-[10px] tracking-[0.2em] text-zinc-500">CREATED BY EDITH</div>
           </div>
-          <StrieveGridBadge compact />
-          <div className="text-[10px] tracking-[0.2em] text-zinc-500">CREATED BY EDITH</div>
-        </div>
-      </footer>
+        </footer>
+      )}
     </div>
     </AppErrorBoundary>
   );

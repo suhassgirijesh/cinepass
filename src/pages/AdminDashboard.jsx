@@ -21,6 +21,8 @@ import {
   Crown,
   UserCheck,
   Clock,
+  MessageSquare,
+  RefreshCw,
 } from "lucide-react";
 import { supabase } from "../supabaseClient";
 import { dateTimeInputToIso, dateTimeInputValue, formatShowDateLong, formatScheduleTime, formatShowTime, toTimeInputValue } from "../utils/showSchedule";
@@ -36,8 +38,9 @@ import {
 
 const AdminVipSection = lazy(() => import("../components/AdminVipSection"));
 const AdminScannersSection = lazy(() => import("../components/AdminScannersSection"));
+const AdminFeedbackSection = lazy(() => import("../components/AdminFeedbackSection"));
 import { compareSeats, formatShowSlot, getSeatInputDiagnostics, groupVipBlocks, makeBlockKey, makeShowSlotKey, parseSeatList, sortSeats } from "../utils/seatBlocks";
-import { formatInrFromPaise, summarizeRevenueByShow } from "../utils/revenue";
+import { DEFAULT_ESTIMATED_FEE_PER_SEAT_PAISE, formatInrFromPaise, summarizeRevenueByShow } from "../utils/revenue";
 import { groupBookingsByOrder } from "../utils/bookings";
 
 async function getFunctionErrorMessage(error, fallback) {
@@ -61,6 +64,30 @@ const SEAT_BLOCK_ADMIN_COLUMNS =
   "movie_title,theater_name,show_date,show_time,seat,block_type,vip_name,vip_notes,block_reference,checked_in_at,checked_in_by,created_at";
 const SHOW_ADMIN_COLUMNS =
   "id,movie_title,theater_name,show_date,show_time,format,is_active,booking_opens_at,booking_closes_at";
+const PAYMENT_FEE_ADMIN_COLUMNS =
+  "payment_id,booking_id,amount_paise,fee_paise,tax_paise,net_paise,method,fetched_at";
+const FEEDBACK_ADMIN_COLUMNS =
+  "id,name,email,rating,show_label,message,is_reviewed,created_at";
+
+function applyPaymentFeeRealtimeChange(prev, payload) {
+  if (payload.eventType === "DELETE") {
+    return prev.filter((item) => item.payment_id !== payload.old?.payment_id);
+  }
+  const row = payload.new;
+  if (!row?.payment_id) return prev;
+  return [row, ...prev.filter((item) => item.payment_id !== row.payment_id)];
+}
+
+function applyFeedbackRealtimeChange(prev, payload) {
+  if (payload.eventType === "DELETE") {
+    return prev.filter((item) => item.id !== payload.old?.id);
+  }
+  const row = payload.new;
+  if (!row?.id) return prev;
+  return [row, ...prev.filter((item) => item.id !== row.id)].sort((a, b) =>
+    String(b.created_at || "").localeCompare(String(a.created_at || ""))
+  );
+}
 
 function sortShowsList(shows) {
   return [...shows].sort((a, b) => `${a.show_date} ${a.show_time}`.localeCompare(`${b.show_date} ${b.show_time}`));
@@ -123,6 +150,10 @@ export default function AdminDashboard({ user, scannerAccess, onRefreshScannerAc
   const [seatBlocks, setSeatBlocks] = useState([]);
   const [showSchedules, setShowSchedules] = useState([]);
   const [temporaryScanners, setTemporaryScanners] = useState([]);
+  const [paymentFees, setPaymentFees] = useState([]);
+  const [syncingFees, setSyncingFees] = useState(false);
+  const [feeSyncMessage, setFeeSyncMessage] = useState(null);
+  const [feedbacks, setFeedbacks] = useState([]);
   const [scannerClockMs, setScannerClockMs] = useState(() => Date.now());
   const [editingShowId, setEditingShowId] = useState(null);
   const [savingShow, setSavingShow] = useState(false);
@@ -214,16 +245,27 @@ export default function AdminDashboard({ user, scannerAccess, onRefreshScannerAc
     };
 
     const fetchAdminControls = async () => {
-      const [{ data: pricing }, { data: blocks }, { data: shows }, { data: scanners }] = await Promise.all([
+      const [
+        { data: pricing },
+        { data: blocks },
+        { data: shows },
+        { data: scanners },
+        { data: fees },
+        { data: feedbackRows },
+      ] = await Promise.all([
         supabase.from("ticket_pricing").select("price_paise").eq("singleton", true).maybeSingle(),
         supabase.from("seat_blocks").select(SEAT_BLOCK_ADMIN_COLUMNS).order("created_at", { ascending: false }),
         supabase.from("shows").select(SHOW_ADMIN_COLUMNS).order("show_date").order("show_time"),
         supabase.from("temporary_scanners").select(SCANNER_ADMIN_COLUMNS).order("created_at", { ascending: false }),
+        supabase.from("payment_fees").select(PAYMENT_FEE_ADMIN_COLUMNS),
+        supabase.from("feedbacks").select(FEEDBACK_ADMIN_COLUMNS).order("created_at", { ascending: false }),
       ]);
       if (pricing) setTicketPrice((Number(pricing.price_paise) / 100).toString());
       if (blocks) setSeatBlocks(blocks);
       if (shows) setShowSchedules(shows);
       if (scanners) setTemporaryScanners(scanners);
+      if (fees) setPaymentFees(fees);
+      if (feedbackRows) setFeedbacks(feedbackRows);
     };
 
     fetchAllBookings();
@@ -244,6 +286,12 @@ export default function AdminDashboard({ user, scannerAccess, onRefreshScannerAc
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "temporary_scanners" }, (payload) => {
         setTemporaryScanners((prev) => applyScannerRealtimeChange(prev, payload));
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "payment_fees" }, (payload) => {
+        setPaymentFees((prev) => applyPaymentFeeRealtimeChange(prev, payload));
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "feedbacks" }, (payload) => {
+        setFeedbacks((prev) => applyFeedbackRealtimeChange(prev, payload));
       })
       .subscribe();
 
@@ -366,6 +414,52 @@ export default function AdminDashboard({ user, scannerAccess, onRefreshScannerAc
     () => temporaryScanners.filter((item) => getScannerGrantStatus(item, scannerClockMs) === "active").length,
     [temporaryScanners, scannerClockMs]
   );
+
+  const unreadFeedbackCount = useMemo(
+    () => feedbacks.filter((item) => !item.is_reviewed).length,
+    [feedbacks]
+  );
+
+  const paymentFeeById = useMemo(
+    () => new Map(paymentFees.map((fee) => [String(fee.payment_id), fee])),
+    [paymentFees]
+  );
+
+  const syncRazorpayFees = async () => {
+    setSyncingFees(true);
+    setFeeSyncMessage(null);
+    const { data, error } = await supabase.functions.invoke("sync-razorpay-fees", {
+      body: { force: false },
+    });
+    setSyncingFees(false);
+    if (error || data?.error) {
+      setFeeSyncMessage({
+        type: "error",
+        text: data?.error || (await getFunctionErrorMessage(error, "Could not sync Razorpay fees.")),
+      });
+      return;
+    }
+
+    if (Array.isArray(data?.rows) && data.rows.length > 0) {
+      setPaymentFees((prev) => {
+        const byId = new Map(prev.map((row) => [String(row.payment_id), row]));
+        for (const row of data.rows) byId.set(String(row.payment_id), row);
+        return Array.from(byId.values());
+      });
+    }
+
+    const parts = [];
+    if (data?.synced > 0) parts.push(`Synced ${data.synced} exact fee${data.synced === 1 ? "" : "s"} from Razorpay.`);
+    else if (data?.totalPayments > 0 && data?.remaining === 0) parts.push("All Razorpay payment fees are already synced.");
+    else parts.push("No new Razorpay payments to sync.");
+    if (data?.pendingFees > 0) parts.push(`${data.pendingFees} still pending in Razorpay.`);
+    if (data?.failed > 0) parts.push(`${data.failed} failed to fetch.`);
+
+    setFeeSyncMessage({
+      type: data?.failed > 0 ? "error" : "success",
+      text: parts.join(" "),
+    });
+  };
 
   const saveTicketPrice = async (event) => {
     event.preventDefault();
@@ -702,22 +796,39 @@ export default function AdminDashboard({ user, scannerAccess, onRefreshScannerAc
       "Seats",
       "Payment Method",
       "Payment ID",
-      "Amount (INR)",
+      "Gross Amount (INR)",
+      "Razorpay Fee (INR)",
+      "Razorpay GST (INR)",
+      "Net Amount (INR)",
     ];
     const groupedOrders = groupBookingsByOrder(allBookings);
-    const rows = groupedOrders.map((order) => [
-      order.bookingId,
-      `"${order.customerName || ""}"`,
-      order.memberCount,
-      order.customerEmail || "",
-      `"${order.theaterName || ""}"`,
-      order.showDate,
-      order.showTime,
-      `"${order.seatLabels.join(", ")}"`,
-      order.paymentMethod === "cash" ? "cash" : "razorpay",
-      order.paymentId || "",
-      (order.totalPaise / 100).toFixed(2),
-    ]);
+    const rows = groupedOrders.map((order) => {
+      const isCash = order.paymentMethod === "cash";
+      const feeRow = !isCash && order.paymentId ? paymentFeeById.get(order.paymentId) : null;
+      const feePaise = isCash
+        ? 0
+        : feeRow
+          ? Math.round(Number(feeRow.fee_paise || 0))
+          : order.memberCount * DEFAULT_ESTIMATED_FEE_PER_SEAT_PAISE;
+      const taxPaise = feeRow ? Math.round(Number(feeRow.tax_paise || 0)) : 0;
+      const netPaise = Math.max(0, order.totalPaise - feePaise);
+      return [
+        order.bookingId,
+        `"${order.customerName || ""}"`,
+        order.memberCount,
+        order.customerEmail || "",
+        `"${order.theaterName || ""}"`,
+        order.showDate,
+        order.showTime,
+        `"${order.seatLabels.join(", ")}"`,
+        isCash ? "cash" : "razorpay",
+        order.paymentId || "",
+        (order.totalPaise / 100).toFixed(2),
+        (feePaise / 100).toFixed(2),
+        feeRow ? (taxPaise / 100).toFixed(2) : "",
+        (netPaise / 100).toFixed(2),
+      ];
+    });
     const csvContent =
       "data:text/csv;charset=utf-8," +
       [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
@@ -735,8 +846,8 @@ export default function AdminDashboard({ user, scannerAccess, onRefreshScannerAc
   const vipCheckedInCount = useMemo(() => vipBlocks.filter((block) => Boolean(block.checked_in_at)).length, [vipBlocks]);
 
   const revenueSummary = useMemo(
-    () => summarizeRevenueByShow(allBookings, showSchedules),
-    [allBookings, showSchedules]
+    () => summarizeRevenueByShow(allBookings, showSchedules, paymentFees),
+    [allBookings, showSchedules, paymentFees]
   );
 
   const showCapacityOverview = useMemo(() => {
@@ -1305,7 +1416,7 @@ export default function AdminDashboard({ user, scannerAccess, onRefreshScannerAc
           </div>
         </div>
 
-        <nav aria-label="Admin sections" className="grid grid-cols-2 gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-2 sm:grid-cols-3 lg:grid-cols-7 print:hidden">
+        <nav aria-label="Admin sections" className="grid grid-cols-2 gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-2 sm:grid-cols-4 lg:grid-cols-8 print:hidden">
           {[
             ["overview", "Overview", LayoutDashboard],
             ["bookings", "Bookings", Ticket],
@@ -1314,13 +1425,15 @@ export default function AdminDashboard({ user, scannerAccess, onRefreshScannerAc
             ["shows", "Shows", CalendarDays],
             ["scanner", "Ticket scanner", QrCode],
             ["scanners", "Scanners", UserCheck],
+            ["feedback", "Feedback", MessageSquare],
           ].map(([key, label, Icon]) => (
-            <button key={key} type="button" onClick={() => setActiveSection(key)} aria-current={activeSection === key ? "page" : undefined} className={`flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition sm:text-sm ${activeSection === key ? "bg-[#ff1736] text-white shadow-lg shadow-red-950/30" : "text-zinc-400 hover:bg-zinc-800 hover:text-white"}`}>
+            <button key={key} type="button" onClick={() => setActiveSection(key)} aria-current={activeSection === key ? "page" : undefined} className={`flex min-h-11 items-center justify-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold transition sm:text-sm ${activeSection === key ? "bg-[#ff1736] text-white shadow-lg shadow-red-950/30" : "text-zinc-400 hover:bg-zinc-800 hover:text-white"}`}>
               <Icon className="h-4 w-4 shrink-0" />
               <span>{label}</span>
               {key === "bookings" && <span className="rounded-full bg-black/20 px-2 py-0.5 text-[10px]">{totalSeatsSold}</span>}
               {key === "vips" && <span className="rounded-full bg-black/20 px-2 py-0.5 text-[10px]">{vipBlocks.length}</span>}
               {key === "scanners" && activeTemporaryScannerCount > 0 && <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] text-emerald-300">{activeTemporaryScannerCount}</span>}
+              {key === "feedback" && unreadFeedbackCount > 0 && <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] text-amber-300">{unreadFeedbackCount}</span>}
             </button>
           ))}
         </nav>
@@ -1338,14 +1451,19 @@ export default function AdminDashboard({ user, scannerAccess, onRefreshScannerAc
 
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5">
             <div className="flex items-center justify-between text-zinc-400 text-xs">
-              <span>Gross Ticket Revenue</span>
-              <IndianRupee className="w-4 h-4 text-[#ff5368]" />
+              <span>Net Revenue (After Fee)</span>
+              <IndianRupee className="w-4 h-4 text-emerald-400" />
             </div>
-            <p className="text-3xl font-black text-[#ff5368] mt-2">{formatInrFromPaise(totalRevenuePaise)}</p>
-            <p className="mt-2 text-[11px] text-zinc-400">
-              Online {formatInrFromPaise(revenueSummary.totals.onlinePaise)} · Cash {formatInrFromPaise(revenueSummary.totals.cashPaise)}
+            <p className="text-3xl font-black text-emerald-400 mt-2">
+              {formatInrFromPaise(revenueSummary.totals.netTotalPaise, { forceDecimals: true })}
             </p>
-            <p className="mt-1 text-[11px] text-zinc-500">VIP seats are complimentary (₹0)</p>
+            <p className="mt-2 text-[11px] text-zinc-400">
+              Gross {formatInrFromPaise(totalRevenuePaise)} · Fee -{formatInrFromPaise(revenueSummary.totals.razorpayFeePaise, { forceDecimals: true })}
+              {revenueSummary.totals.hasEstimatedFees ? " (est.)" : ""}
+            </p>
+            <p className="mt-1 text-[11px] text-zinc-500">
+              Online net {formatInrFromPaise(revenueSummary.totals.netOnlinePaise, { forceDecimals: true })} · Cash {formatInrFromPaise(revenueSummary.totals.cashPaise)}
+            </p>
           </div>
 
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5">
@@ -1390,15 +1508,106 @@ export default function AdminDashboard({ user, scannerAccess, onRefreshScannerAc
         </div>}
 
         {activeSection === "overview" && (
+          <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-6">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold">Razorpay commission &amp; net payout</h2>
+                <p className="mt-1 text-xs text-zinc-400">
+                  {revenueSummary.totals.totalOnlinePaymentsCount === 0
+                    ? "No online Razorpay payments recorded yet."
+                    : revenueSummary.totals.hasEstimatedFees
+                      ? `Exact fees synced for ${revenueSummary.totals.syncedPaymentsCount}/${revenueSummary.totals.totalOnlinePaymentsCount} Razorpay payments. Remaining tickets use ~₹4.50/ticket estimate until synced.`
+                      : `Showing exact Razorpay commission (including GST) for all ${revenueSummary.totals.syncedPaymentsCount} online payments.`}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={syncingFees}
+                onClick={syncRazorpayFees}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-60 cursor-pointer"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 text-[#ff5368] ${syncingFees ? "animate-spin" : ""}`} />
+                {syncingFees ? "Syncing…" : "Sync exact Razorpay fees"}
+              </button>
+            </div>
+
+            {feeSyncMessage && (
+              <p
+                role="status"
+                className={`mt-3 rounded-lg border px-3 py-2 text-xs ${
+                  feeSyncMessage.type === "success"
+                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                    : "border-rose-500/30 bg-rose-500/10 text-rose-300"
+                }`}
+              >
+                {feeSyncMessage.text}
+              </p>
+            )}
+
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-xl border border-zinc-800 bg-black/50 p-4">
+                <span className="text-[11px] text-zinc-500">Online Gross (Razorpay)</span>
+                <p className="mt-1 text-xl font-black text-white">
+                  {formatInrFromPaise(revenueSummary.totals.onlinePaise, { forceDecimals: true })}
+                </p>
+                <p className="mt-1 text-[11px] text-zinc-400">
+                  {revenueSummary.totals.onlineSeats} {revenueSummary.totals.onlineSeats === 1 ? "seat" : "seats"} · {revenueSummary.totals.totalOnlinePaymentsCount} {revenueSummary.totals.totalOnlinePaymentsCount === 1 ? "payment" : "payments"}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-4">
+                <span className="text-[11px] text-amber-300/90">
+                  Razorpay Commission {revenueSummary.totals.hasEstimatedFees ? "(Incl. Est.)" : "(Exact)"}
+                </span>
+                <p className="mt-1 text-xl font-black text-amber-300">
+                  -{formatInrFromPaise(revenueSummary.totals.razorpayFeePaise, { forceDecimals: true })}
+                </p>
+                <p className="mt-1 text-[11px] text-zinc-400">
+                  {revenueSummary.totals.syncedPaymentsCount > 0
+                    ? `Exact: ${formatInrFromPaise(revenueSummary.totals.razorpayExactFeePaise, { forceDecimals: true })} (GST ${formatInrFromPaise(revenueSummary.totals.razorpayTaxPaise, { forceDecimals: true })})`
+                    : "Est. ₹4.50 per online ticket"}
+                  {revenueSummary.totals.razorpayEstimatedFeePaise > 0 && revenueSummary.totals.syncedPaymentsCount > 0
+                    ? ` + est. ${formatInrFromPaise(revenueSummary.totals.razorpayEstimatedFeePaise, { forceDecimals: true })}`
+                    : ""}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-4">
+                <span className="text-[11px] text-emerald-300/90">Net from Razorpay</span>
+                <p className="mt-1 text-xl font-black text-emerald-300">
+                  {formatInrFromPaise(revenueSummary.totals.netOnlinePaise, { forceDecimals: true })}
+                </p>
+                <p className="mt-1 text-[11px] text-zinc-400">Online gross minus commission</p>
+              </div>
+
+              <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-4">
+                <span className="text-[11px] font-semibold text-emerald-200">Total Net You Get</span>
+                <p className="mt-1 text-xl font-black text-emerald-300">
+                  {formatInrFromPaise(revenueSummary.totals.netTotalPaise, { forceDecimals: true })}
+                </p>
+                <p className="mt-1 text-[11px] text-zinc-300">
+                  Includes {formatInrFromPaise(revenueSummary.totals.cashPaise)} cash (₹0 fee)
+                </p>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {activeSection === "overview" && (
           <section className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/60">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 px-4 py-4 sm:px-6">
               <div>
                 <h2 className="text-base font-bold">Amount received by show</h2>
-                <p className="mt-1 text-xs text-zinc-500">Confirmed Razorpay and cash ticket collections per show plus grand total.</p>
+                <p className="mt-1 text-xs text-zinc-500">Gross collections, Razorpay commission deductions, and net payout per show.</p>
               </div>
-              <span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-3 py-1 text-xs font-bold text-[#ff5368]">
-                Total: {formatInrFromPaise(totalRevenuePaise)}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-3 py-1 text-xs font-bold text-[#ff5368]">
+                  Gross: {formatInrFromPaise(totalRevenuePaise)}
+                </span>
+                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-bold text-emerald-300">
+                  Net: {formatInrFromPaise(revenueSummary.totals.netTotalPaise, { forceDecimals: true })}
+                </span>
+              </div>
             </div>
 
             {revenueSummary.shows.length === 0 ? (
@@ -1412,8 +1621,10 @@ export default function AdminDashboard({ user, scannerAccess, onRefreshScannerAc
                         <th className="px-5 py-3">Show</th>
                         <th className="px-5 py-3 text-right">Seats Sold</th>
                         <th className="px-5 py-3 text-right">Online (Razorpay)</th>
+                        <th className="px-5 py-3 text-right">Razorpay Fee</th>
                         <th className="px-5 py-3 text-right">Cash</th>
-                        <th className="px-5 py-3 text-right">Show Total</th>
+                        <th className="px-5 py-3 text-right">Gross Total</th>
+                        <th className="px-5 py-3 text-right">Net You Get</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-800">
@@ -1441,11 +1652,30 @@ export default function AdminDashboard({ user, scannerAccess, onRefreshScannerAc
                             <span className="block text-[10px] text-zinc-500">{show.onlineSeats} {show.onlineSeats === 1 ? "seat" : "seats"}</span>
                           </td>
                           <td className="px-5 py-3.5 text-right tabular-nums">
+                            {show.razorpayFeePaise > 0 ? (
+                              <>
+                                <span className="font-semibold text-amber-300">
+                                  -{formatInrFromPaise(show.razorpayFeePaise, { forceDecimals: true })}
+                                </span>
+                                <span className="block text-[10px] text-zinc-500">
+                                  {show.hasEstimatedFees ? "Est." : "Exact"}
+                                </span>
+                              </>
+                            ) : (
+                              <span className="text-zinc-500">₹0</span>
+                            )}
+                          </td>
+                          <td className="px-5 py-3.5 text-right tabular-nums">
                             <span className="font-semibold text-emerald-400">{formatInrFromPaise(show.cashPaise)}</span>
                             <span className="block text-[10px] text-zinc-500">{show.cashSeats} {show.cashSeats === 1 ? "seat" : "seats"}</span>
                           </td>
                           <td className="px-5 py-3.5 text-right tabular-nums">
-                            <strong className="text-sm font-extrabold text-[#ff5368]">{formatInrFromPaise(show.totalPaise)}</strong>
+                            <strong className="text-sm font-bold text-[#ff5368]">{formatInrFromPaise(show.totalPaise)}</strong>
+                          </td>
+                          <td className="px-5 py-3.5 text-right tabular-nums">
+                            <strong className="text-sm font-extrabold text-emerald-300">
+                              {formatInrFromPaise(show.netTotalPaise, { forceDecimals: true })}
+                            </strong>
                           </td>
                         </tr>
                       ))}
@@ -1461,12 +1691,23 @@ export default function AdminDashboard({ user, scannerAccess, onRefreshScannerAc
                           {formatInrFromPaise(revenueSummary.totals.onlinePaise)}
                           <span className="block text-[10px] font-normal text-zinc-500">{revenueSummary.totals.onlineSeats} seats</span>
                         </td>
+                        <td className="px-5 py-3.5 text-right font-bold tabular-nums text-amber-300">
+                          -{formatInrFromPaise(revenueSummary.totals.razorpayFeePaise, { forceDecimals: true })}
+                          <span className="block text-[10px] font-normal text-zinc-500">
+                            {revenueSummary.totals.hasEstimatedFees ? "Incl. est." : "Exact"}
+                          </span>
+                        </td>
                         <td className="px-5 py-3.5 text-right font-bold tabular-nums text-emerald-400">
                           {formatInrFromPaise(revenueSummary.totals.cashPaise)}
                           <span className="block text-[10px] font-normal text-zinc-500">{revenueSummary.totals.cashSeats} seats</span>
                         </td>
                         <td className="px-5 py-3.5 text-right tabular-nums">
-                          <strong className="text-base font-black text-[#ff5368]">{formatInrFromPaise(totalRevenuePaise)}</strong>
+                          <strong className="text-sm font-bold text-[#ff5368]">{formatInrFromPaise(totalRevenuePaise)}</strong>
+                        </td>
+                        <td className="px-5 py-3.5 text-right tabular-nums">
+                          <strong className="text-base font-black text-emerald-300">
+                            {formatInrFromPaise(revenueSummary.totals.netTotalPaise, { forceDecimals: true })}
+                          </strong>
                         </td>
                       </tr>
                     </tfoot>
@@ -1487,16 +1728,25 @@ export default function AdminDashboard({ user, scannerAccess, onRefreshScannerAc
                           </p>
                           <p className="text-[11px] text-zinc-500">{show.theaterName}</p>
                         </div>
-                        <strong className="shrink-0 text-base font-black text-[#ff5368]">{formatInrFromPaise(show.totalPaise)}</strong>
+                        <div className="shrink-0 text-right">
+                          <strong className="block text-base font-black text-emerald-300">
+                            {formatInrFromPaise(show.netTotalPaise, { forceDecimals: true })}
+                          </strong>
+                          <span className="text-[10px] text-zinc-400">
+                            Net (gross {formatInrFromPaise(show.totalPaise)})
+                          </span>
+                        </div>
                       </div>
                       <div className="grid grid-cols-3 gap-2 rounded-xl bg-black/50 p-2.5">
                         <div>
-                          <span className="block text-[10px] text-zinc-500">Sold</span>
-                          <strong className="text-white">{show.soldCount} seats</strong>
-                        </div>
-                        <div>
                           <span className="block text-[10px] text-zinc-500">Online</span>
                           <strong className="text-zinc-200">{formatInrFromPaise(show.onlinePaise)}</strong>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] text-zinc-500">Fee {show.hasEstimatedFees ? "(est.)" : ""}</span>
+                          <strong className="text-amber-300">
+                            -{formatInrFromPaise(show.razorpayFeePaise, { forceDecimals: true })}
+                          </strong>
                         </div>
                         <div>
                           <span className="block text-[10px] text-zinc-500">Cash</span>
@@ -1509,10 +1759,12 @@ export default function AdminDashboard({ user, scannerAccess, onRefreshScannerAc
                     <div>
                       <p className="text-xs font-extrabold text-white">Total across all shows</p>
                       <p className="text-[11px] text-zinc-400">
-                        {revenueSummary.totals.soldCount} seats · Online {formatInrFromPaise(revenueSummary.totals.onlinePaise)} · Cash {formatInrFromPaise(revenueSummary.totals.cashPaise)}
+                        Gross {formatInrFromPaise(totalRevenuePaise)} · Fee -{formatInrFromPaise(revenueSummary.totals.razorpayFeePaise, { forceDecimals: true })}
                       </p>
                     </div>
-                    <strong className="text-lg font-black text-[#ff5368]">{formatInrFromPaise(totalRevenuePaise)}</strong>
+                    <strong className="text-lg font-black text-emerald-300">
+                      {formatInrFromPaise(revenueSummary.totals.netTotalPaise, { forceDecimals: true })}
+                    </strong>
                   </div>
                 </div>
               </>
@@ -1591,11 +1843,21 @@ export default function AdminDashboard({ user, scannerAccess, onRefreshScannerAc
               ["shows", "Manage shows", "Add showtimes and booking windows.", CalendarDays],
               ["scanner", "Check in tickets", "Open the scanner when guests arrive.", QrCode],
               ["scanners", "Temporary scanners", "Give time-limited scan-only access to volunteers.", UserCheck],
+              ["feedback", "Audience feedback", "Read reviews & share the standalone feedback page.", MessageSquare],
             ].map(([key, title, description, Icon]) => <button key={key} type="button" onClick={() => setActiveSection(key)} className="flex min-h-28 items-start gap-3 rounded-xl border border-zinc-800 bg-black/40 p-4 text-left transition hover:border-zinc-600 hover:bg-black/70">
               <span className="rounded-lg border border-rose-500/20 bg-rose-500/10 p-2 text-[#ff5368]"><Icon className="h-4 w-4" /></span><span><strong className="block text-sm text-white">{title}</strong><span className="mt-1 block text-xs leading-5 text-zinc-500">{description}</span></span>
             </button>)}
           </div>
         </section>}
+
+        {activeSection === "feedback" && (
+          <Suspense fallback={<SkeletonBlock className="h-64 w-full rounded-2xl" />}>
+            <AdminFeedbackSection
+              feedbacks={feedbacks}
+              onFeedbacksChange={setFeedbacks}
+            />
+          </Suspense>
+        )}
 
         {activeSection === "scanners" && (
           <Suspense fallback={<SkeletonBlock className="h-64 w-full rounded-2xl" />}>
@@ -2357,7 +2619,29 @@ export default function AdminDashboard({ user, scannerAccess, onRefreshScannerAc
                         </div>
                       </td>
                       <td className="px-4 py-3 font-mono text-zinc-400">
-                        {order.paymentMethod === "cash" ? <span className="font-sans font-semibold text-emerald-400">Paid by cash</span> : order.paymentId || "Razorpay"}
+                        {order.paymentMethod === "cash" ? (
+                          <span className="font-sans font-semibold text-emerald-400">Paid by cash</span>
+                        ) : (
+                          (() => {
+                            const feeRow = order.paymentId ? paymentFeeById.get(order.paymentId) : null;
+                            const feePaise = feeRow
+                              ? Math.round(Number(feeRow.fee_paise || 0))
+                              : order.memberCount * DEFAULT_ESTIMATED_FEE_PER_SEAT_PAISE;
+                            const netPaise = Math.max(0, order.totalPaise - feePaise);
+                            return (
+                              <div className="space-y-0.5">
+                                <div>{order.paymentId || "Razorpay"}</div>
+                                <div className="font-sans text-[10px] text-amber-300/90">
+                                  Fee -{formatInrFromPaise(feePaise, { forceDecimals: true })}
+                                  {feeRow ? "" : " (est.)"} ·{" "}
+                                  <span className="text-emerald-300">
+                                    Net {formatInrFromPaise(netPaise, { forceDecimals: true })}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })()
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right font-bold text-[#ff5368]">
                         {formatInrFromPaise(order.totalPaise)}
