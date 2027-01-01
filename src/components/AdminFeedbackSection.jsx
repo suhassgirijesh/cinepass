@@ -14,7 +14,7 @@ import { supabase } from "../supabaseClient";
 import { formatScheduleTime } from "../utils/showSchedule";
 
 const FEEDBACK_ADMIN_COLUMNS =
-  "id,name,email,rating,show_label,message,is_reviewed,created_at";
+  "id,name,email,rating,show_label,tags,heard_from,message,is_reviewed,created_at";
 
 export default function AdminFeedbackSection({ feedbacks, onFeedbacksChange }) {
   const [searchTerm, setSearchTerm] = useState("");
@@ -43,12 +43,14 @@ export default function AdminFeedbackSection({ feedbacks, onFeedbacksChange }) {
       if (statusFilter === "unread" && item.is_reviewed) return false;
       if (statusFilter === "reviewed" && !item.is_reviewed) return false;
       if (!term) return true;
-      return (
-        String(item.name || "").toLowerCase().includes(term) ||
-        String(item.email || "").toLowerCase().includes(term) ||
-        String(item.message || "").toLowerCase().includes(term) ||
-        String(item.show_label || "").toLowerCase().includes(term)
-      );
+                      return (
+                        String(item.name || "").toLowerCase().includes(term) ||
+                        String(item.email || "").toLowerCase().includes(term) ||
+                        String(item.message || "").toLowerCase().includes(term) ||
+                        String(item.show_label || "").toLowerCase().includes(term) ||
+                        String(item.heard_from || "").toLowerCase().includes(term) ||
+                        (Array.isArray(item.tags) && item.tags.some((t) => String(t).toLowerCase().includes(term)))
+                      );
     });
   }, [feedbacks, searchTerm, statusFilter]);
 
@@ -269,7 +271,25 @@ export default function AdminFeedbackSection({ feedbacks, onFeedbacksChange }) {
                             {item.show_label}
                           </span>
                         )}
+                        {item.heard_from && (
+                          <span className="rounded border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-indigo-200">
+                            Via: {item.heard_from}
+                          </span>
+                        )}
                       </div>
+
+                      {Array.isArray(item.tags) && item.tags.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {item.tags.map((tag) => (
+                            <span
+                              key={tag}
+                              className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
 
                       <p className="whitespace-pre-wrap break-words rounded-xl border border-zinc-800/90 bg-zinc-950 p-3.5 text-sm leading-6 text-zinc-100">
                         {item.message}

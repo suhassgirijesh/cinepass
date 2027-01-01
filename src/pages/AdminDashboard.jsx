@@ -67,7 +67,7 @@ const SHOW_ADMIN_COLUMNS =
 const PAYMENT_FEE_ADMIN_COLUMNS =
   "payment_id,booking_id,amount_paise,fee_paise,tax_paise,net_paise,method,fetched_at";
 const FEEDBACK_ADMIN_COLUMNS =
-  "id,name,email,rating,show_label,message,is_reviewed,created_at";
+  "id,name,email,rating,show_label,tags,heard_from,message,is_reviewed,created_at";
 
 function applyPaymentFeeRealtimeChange(prev, payload) {
   if (payload.eventType === "DELETE") {
